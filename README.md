@@ -93,8 +93,12 @@ override the format chosen from the file extension.
   placements, units and B-spline surfaces are checked. GDML → STEP → re-read
   preserves volumes.
 * ROOT: the TGeo files of the test data reproduce the volumes and extents of
-  the corresponding GDML files (`tests/root.rs`; set
-  `RSG4OMETRY_TESTDATA` to a checkout of `g4edge/testdata` to run it).
+  the corresponding GDML files (`tests/root.rs`).
+
+The pyg4ometry test data (`g4edge/testdata`, about 24 MB) is the `testdata`
+git submodule. Fetch it with `git submodule update --init` (or clone with
+`--recurse-submodules`) to run the data-driven tests. They are skipped
+without it. `RSG4OMETRY_TESTDATA` can point at another checkout.
 
 ## Not implemented (vs pyg4ometry)
 

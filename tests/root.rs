@@ -1,13 +1,16 @@
-//! ROOT (TGeo) import tests against the pyg4ometry test data. They run
-//! when `RSG4OMETRY_TESTDATA` points at a checkout of
-//! <https://github.com/g4edge/testdata> (the directory containing
-//! `data/`), and are skipped otherwise.
+//! ROOT (TGeo) and STEP import tests against the pyg4ometry test data
+//! (<https://github.com/g4edge/testdata>). The data is the `testdata` git
+//! submodule (`git submodule update --init`); `RSG4OMETRY_TESTDATA` can
+//! point at another checkout. The tests are skipped if neither is present.
 
 use rsg4ometry::analysis::scene_meshes;
 use rsg4ometry::{gdml, root, Registry};
 
 fn data_dir() -> Option<std::path::PathBuf> {
-    let d = std::path::PathBuf::from(std::env::var("RSG4OMETRY_TESTDATA").ok()?).join("data");
+    let base = std::env::var("RSG4OMETRY_TESTDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata"));
+    let d = base.join("data");
     d.is_dir().then_some(d)
 }
 
@@ -27,7 +30,7 @@ fn summary(reg: &Registry) -> Vec<(f64, [f64; 6])> {
 #[test]
 fn root_matches_gdml() {
     let Some(d) = data_dir() else {
-        eprintln!("RSG4OMETRY_TESTDATA not set: skipped");
+        eprintln!("test data not found (run `git submodule update --init`): skipped");
         return;
     };
     // T016 (ellipsoid as scaled sphere: mesh resolution) and T103
