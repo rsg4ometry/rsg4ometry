@@ -149,12 +149,12 @@ impl Mesh {
         Csg::from_loops(self.triangles.iter().map(|t| t.iter().map(|&i| self.vertices[i]).collect()).collect())
     }
 
+    /// Enclosed volume (divergence theorem), measured from the
+    /// area-weighted centroid of the surface (see [`Csg::volume`]).
     pub fn volume(&self) -> f64 {
-        self.triangles
-            .iter()
-            .map(|t| self.vertices[t[0]].dot(self.vertices[t[1]].cross(self.vertices[t[2]])))
-            .sum::<f64>()
-            / 6.0
+        let tris = || self.triangles.iter().map(|t| t.map(|i| self.vertices[i]));
+        let c = csg::surface_centroid(tris());
+        tris().map(|[a, b, d]| (a - c).dot((b - c).cross(d - c))).sum::<f64>() / 6.0
     }
 
     pub fn area(&self) -> f64 {
@@ -265,7 +265,22 @@ impl Mesh {
     /// Point-in-solid test by ray parity (the mesh must be closed).
     pub fn contains(&self, p: Vec3) -> bool {
         // an irrational-ish direction avoids hitting edges exactly
-        let d = Vec3::new(0.5773502691896258, 0.6123724356957945, 0.5400617248673217);
+        self.ray_parity(p, Vec3::new(0.5773502691896258, 0.6123724356957945, 0.5400617248673217))
+    }
+
+    /// Point-in-solid test by the majority of three rays: tolerates a
+    /// mesh with small cracks (a single ray through a crack gives the
+    /// wrong parity).
+    pub fn contains_voted(&self, p: Vec3) -> bool {
+        let dirs = [
+            Vec3::new(0.5773502691896258, 0.6123724356957945, 0.5400617248673217),
+            Vec3::new(-0.6837944101633611, 0.2195617312046376, 0.6958016484520911),
+            Vec3::new(0.1381631536712331, -0.8942617036416478, -0.4256478122837162),
+        ];
+        dirs.iter().filter(|d| self.ray_parity(p, **d)).count() >= 2
+    }
+
+    fn ray_parity(&self, p: Vec3, d: Vec3) -> bool {
         let mut hits = 0;
         for t in &self.triangles {
             let (a, b, c) = (self.vertices[t[0]], self.vertices[t[1]], self.vertices[t[2]]);

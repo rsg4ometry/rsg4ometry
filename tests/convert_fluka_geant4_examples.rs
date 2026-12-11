@@ -58,13 +58,40 @@ fn fluka2geant4_example_gdml_tunnels_t4() {
 }
 
 #[test]
-#[ignore = "slow (as in pyg4ometry); fails: the inputs overlap as read (e.g. XXVst3g outside XXVvoid, XXVrc3 outside XXVsoil) and the mesh check reports spurious overlaps of very large volumes"]
+#[ignore = "slow (as in pyg4ometry); fails: the inputs overlap as read (e.g. XXVst3g outside XXVvoid, XXVrc3 outside XXVsoil)"]
 fn fluka2geant4_example_overlaps_tunnels_3() {
     example_overlaps(EXAMPLES[0]);
 }
 
 #[test]
-#[ignore = "slow (as in pyg4ometry); fails: the inputs overlap as read (e.g. XXVst3g outside XXVvoid, XXVrc3 outside XXVsoil) and the mesh check reports spurious overlaps of very large volumes"]
+#[ignore = "slow (as in pyg4ometry); fails: the inputs overlap as read (e.g. XXVst3g outside XXVvoid, XXVrc3 outside XXVsoil)"]
 fn fluka2geant4_example_overlaps_tunnels_t4() {
     example_overlaps(EXAMPLES[1]);
+}
+
+/// Regression: of the 11 overlaps once reported for tunnels_T4, 9 were
+/// artefacts of the mesh booleans (a coplanar face left over far from the
+/// origin, pieces leaked through cracks in region meshes) with no point
+/// inside both FLUKA regions. Only the two genuine overlaps, confirmed by
+/// sampling the FLUKA regions, remain.
+#[test]
+fn fluka2geant4_example_overlaps_tunnels_t4_genuine_only() {
+    let Some(g) = convert_example(EXAMPLES[1]) else { return };
+    let world = g.world.clone().unwrap();
+    let opts = OverlapOptions { coplanar: false, ..Default::default() };
+    let overlaps = analysis::check_overlaps(&g, &world, false, &opts).unwrap();
+    let mut pairs: Vec<String> = overlaps
+        .iter()
+        .map(|o| match &o.kind {
+            analysis::OverlapKind::Daughters { a, b } => format!("{a} {b}"),
+            k => format!("{k:?}"),
+        })
+        .collect();
+    pairs.sort();
+    assert_eq!(pairs, ["XXROAIR_pv XXRCT3C1_pv", "XXROAIR_pv XXRCT3O0_pv"], "{overlaps:?}");
+    // volumes as sampled from the FLUKA regions: 6.7e7 and 9.8e7 mm3
+    for o in &overlaps {
+        let v = if format!("{:?}", o.kind).contains("XXRCT3C1") { 6.75e7 } else { 9.80e7 };
+        assert!((o.volume - v).abs() < 0.05 * v, "{o:?}");
+    }
 }

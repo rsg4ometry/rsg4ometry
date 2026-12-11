@@ -551,10 +551,44 @@ pub fn check_overlaps(reg: &Registry, lv: &str, recursive: bool, opts: &OverlapO
     Ok(out)
 }
 
+/// Fraction of the surface area of `piece` (the result of a boolean)
+/// whose inside, probed just behind each face, satisfies `inside`. A
+/// genuine intersection (or protrusion) is inside both operands (or
+/// inside the daughter and outside the mother) behind all its faces;
+/// pieces a boolean leaks through cracks in an operand's mesh, or stray
+/// coplanar faces, are not.
+fn confirmed_fraction(piece: &Csg, inside: impl Fn(Vec3) -> bool) -> f64 {
+    let scale = piece.polygons.iter().flat_map(|p| &p.vertices).fold(0.0f64, |a, v| a.max(v.x.abs()).max(v.y.abs()).max(v.z.abs()));
+    // well above rounding at this distance from the origin
+    let delta = (1e-8 * scale).max(1e-5);
+    let mut faces: Vec<(f64, Vec3, Vec3)> = piece
+        .polygons
+        .iter()
+        .filter_map(|p| {
+            let tris = (1..p.vertices.len() - 1).map(|i| [p.vertices[0], p.vertices[i], p.vertices[i + 1]]);
+            let area = p.area();
+            (area > 0.0).then(|| (area, crate::mesh::csg::surface_centroid(tris), p.plane.normal))
+        })
+        .collect();
+    faces.sort_by(|a, b| b.0.total_cmp(&a.0));
+    // the largest faces, up to 64, carry the decision
+    let faces = &faces[..faces.len().min(64)];
+    let total: f64 = faces.iter().map(|f| f.0).sum();
+    if total <= 0.0 {
+        return 0.0;
+    }
+    faces.iter().filter(|(_, c, n)| inside(*c - *n * delta)).map(|f| f.0).sum::<f64>() / total
+}
+
 fn check_placed(m: &Mesher, mother: &str, mother_solid: &str, placed: &[PlacedVolume], opts: &OverlapOptions) -> Result<Vec<Overlap>> {
     let mut out = Vec::new();
     let mother_mesh = m.solid(mother_solid)?;
     let meshes: Vec<Csg> = placed.iter().map(|p| p.mesh(m)).collect::<Result<_>>()?;
+    // surface meshes for point tests, built when a candidate needs them
+    let surfaces: Vec<std::cell::OnceCell<Mesh>> = (0..meshes.len()).map(|_| std::cell::OnceCell::new()).collect();
+    let surface = |i: usize| surfaces[i].get_or_init(|| Mesh::from_csg(&meshes[i]));
+    let mother_surface = std::cell::OnceCell::new();
+    let mother_surface = || mother_surface.get_or_init(|| Mesh::from_csg(&mother_mesh));
     let vols: Vec<f64> = meshes.iter().map(|c| c.volume().abs()).collect();
     let boxes: Vec<Option<(Vec3, Vec3)>> = meshes.iter().map(|c| c.bounding_box()).collect();
     let tol = |v: f64| (v * opts.rel_tolerance).max(opts.abs_tolerance);
@@ -565,8 +599,9 @@ fn check_placed(m: &Mesher, mother: &str, mother_solid: &str, placed: &[PlacedVo
             if !bbox_overlap(a, b) {
                 continue;
             }
-            let v = meshes[i].intersect(&meshes[j]).volume();
-            if v > tol(vols[i].min(vols[j])) {
+            let piece = meshes[i].intersect(&meshes[j]);
+            let v = piece.volume();
+            if v > tol(vols[i].min(vols[j])) && confirmed_fraction(&piece, |p| surface(i).contains_voted(p) && surface(j).contains_voted(p)) >= 0.5 {
                 out.push(Overlap {
                     mother: mother.into(),
                     kind: OverlapKind::Daughters { a: name(&placed[i]), b: name(&placed[j]) },
@@ -583,8 +618,9 @@ fn check_placed(m: &Mesher, mother: &str, mother_solid: &str, placed: &[PlacedVo
                 }
             }
         }
-        let v = meshes[i].subtract(&mother_mesh).volume();
-        if v > tol(vols[i]) {
+        let piece = meshes[i].subtract(&mother_mesh);
+        let v = piece.volume();
+        if v > tol(vols[i]) && confirmed_fraction(&piece, |p| surface(i).contains_voted(p) && !mother_surface().contains_voted(p)) >= 0.5 {
             out.push(Overlap { mother: mother.into(), kind: OverlapKind::Protrusion { daughter: name(&placed[i]) }, volume: v });
         } else if opts.coplanar && !placed[i].replicated {
             let area = coplanar_area(&meshes[i], &mother_mesh, false);
@@ -763,4 +799,40 @@ fn mass_rec(reg: &Registry, m: &Mesher, lv: &str, depth: usize) -> Result<f64> {
     }
     // mm3 -> cm3 (1e-3), g -> kg (1e-3)
     Ok(rho * (v_mother - v_daughters) * 1e-6 + m_daughters)
+}
+
+#[cfg(test)]
+mod overlap_tests {
+    use super::*;
+    use crate::math::v3;
+    use crate::mesh::Csg;
+
+    fn cuboid(lo: Vec3, hi: Vec3) -> Csg {
+        let c = |x: bool, y: bool, z: bool| v3(if x { hi.x } else { lo.x }, if y { hi.y } else { lo.y }, if z { hi.z } else { lo.z });
+        Csg::from_loops(vec![
+            vec![c(false, false, false), c(false, false, true), c(false, true, true), c(false, true, false)],
+            vec![c(true, false, false), c(true, true, false), c(true, true, true), c(true, false, true)],
+            vec![c(false, false, false), c(true, false, false), c(true, false, true), c(false, false, true)],
+            vec![c(false, true, false), c(false, true, true), c(true, true, true), c(true, true, false)],
+            vec![c(false, false, false), c(false, true, false), c(true, true, false), c(true, false, false)],
+            vec![c(false, false, true), c(true, false, true), c(true, true, true), c(false, true, true)],
+        ])
+    }
+
+    /// A genuine intersection is inside both operands behind its faces; a
+    /// piece somewhere else (as leaked through a crack in an operand's
+    /// mesh) is not, and is not reported.
+    #[test]
+    fn confirmed_fraction_rejects_leaked_pieces() {
+        let o = v3(-3.0e4, 1.0e4, 7.0e5);
+        let a = cuboid(o, o + v3(100.0, 100.0, 100.0));
+        let b = cuboid(o + v3(50.0, 50.0, 50.0), o + v3(150.0, 150.0, 150.0));
+        let (ma, mb) = (Mesh::from_csg(&a), Mesh::from_csg(&b));
+        let inside = |p: Vec3| ma.contains_voted(p) && mb.contains_voted(p);
+        let real = a.intersect(&b);
+        assert!((real.volume() - 125000.0).abs() < 1e-3);
+        assert_eq!(confirmed_fraction(&real, inside), 1.0);
+        let leaked = cuboid(o + v3(120.0, 0.0, 0.0), o + v3(140.0, 20.0, 20.0));
+        assert_eq!(confirmed_fraction(&leaked, inside), 0.0);
+    }
 }

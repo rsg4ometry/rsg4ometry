@@ -378,6 +378,24 @@ impl Bsp {
 }
 
 /// A closed polygonal solid on which boolean operations can be applied.
+/// Area-weighted centroid of triangles (the origin if they have no area).
+pub fn surface_centroid(tris: impl Iterator<Item = [Vec3; 3]>) -> Vec3 {
+    let (mut sum, mut area) = (Vec3::ZERO, 0.0);
+    let mut first: Option<Vec3> = None;
+    for [a, b, c] in tris {
+        // relative to the first vertex, for precision far from the origin
+        let o = *first.get_or_insert(a);
+        let w = 0.5 * (b - a).cross(c - a).length();
+        sum = sum + ((a - o) + (b - o) + (c - o)) * (w / 3.0);
+        area += w;
+    }
+    match first {
+        Some(o) if area > 0.0 => o + sum * (1.0 / area),
+        Some(o) => o,
+        None => Vec3::ZERO,
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Csg {
     pub polygons: Vec<Polygon>,
@@ -549,15 +567,16 @@ impl Csg {
     }
 
     /// Enclosed volume (divergence theorem).
+    ///
+    /// Measured from the area-weighted centroid of the surface rather
+    /// than the origin: the same for a closed surface, but more precise
+    /// far from the origin, and a stray flat piece (such as a coplanar
+    /// face left by a boolean of touching solids) counts as nothing
+    /// instead of by its distance from the origin.
     pub fn volume(&self) -> f64 {
-        let mut vol = 0.0;
-        for p in &self.polygons {
-            let v0 = p.vertices[0];
-            for i in 1..p.vertices.len() - 1 {
-                vol += v0.dot(p.vertices[i].cross(p.vertices[i + 1]));
-            }
-        }
-        vol / 6.0
+        let tris = || self.polygons.iter().flat_map(|p| (1..p.vertices.len() - 1).map(move |i| [p.vertices[0], p.vertices[i], p.vertices[i + 1]]));
+        let c = surface_centroid(tris());
+        tris().map(|[a, b, d]| (a - c).dot((b - c).cross(d - c))).sum::<f64>() / 6.0
     }
 
     pub fn area(&self) -> f64 {
@@ -568,5 +587,39 @@ impl Csg {
         let mut it = self.polygons.iter().flat_map(|p| p.vertices.iter());
         let first = *it.next()?;
         Some(it.fold((first, first), |(lo, hi), v| (lo.min(*v), hi.max(*v))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::v3;
+
+    /// Axis-aligned box from `lo` to `hi` (outward faces).
+    pub(crate) fn cuboid(lo: Vec3, hi: Vec3) -> Csg {
+        let c = |x: bool, y: bool, z: bool| v3(if x { hi.x } else { lo.x }, if y { hi.y } else { lo.y }, if z { hi.z } else { lo.z });
+        Csg::from_loops(vec![
+            vec![c(false, false, false), c(false, false, true), c(false, true, true), c(false, true, false)],
+            vec![c(true, false, false), c(true, true, false), c(true, true, true), c(true, false, true)],
+            vec![c(false, false, false), c(true, false, false), c(true, false, true), c(false, false, true)],
+            vec![c(false, true, false), c(false, true, true), c(true, true, true), c(true, true, false)],
+            vec![c(false, false, false), c(false, true, false), c(true, true, false), c(true, false, false)],
+            vec![c(false, false, true), c(true, false, true), c(true, true, true), c(false, true, true)],
+        ])
+    }
+
+    #[test]
+    fn volume_far_from_origin() {
+        // a closed box: exact, wherever it is
+        for o in [v3(0.0, 0.0, 0.0), v3(-4.0e4, 2.0e4, 8.0e5)] {
+            let b = cuboid(o, o + v3(10.0, 20.0, 30.0));
+            assert!((b.volume() - 6000.0).abs() < 1e-6, "{}", b.volume());
+        }
+        // a lone flat face (what a boolean of touching solids can leave)
+        // encloses nothing; measured from the origin it counted as
+        // distance x area / 3 (here 2.7e12 mm3)
+        let sheet = Csg::from_loops(vec![vec![v3(0.0, 0.0, 8.0e5), v3(1.0e4, 0.0, 8.0e5), v3(1.0e4, 1.0e3, 8.0e5), v3(0.0, 1.0e3, 8.0e5)]]);
+        assert!(sheet.volume().abs() < 1e-3, "{}", sheet.volume());
+        assert!(crate::mesh::Mesh::from_csg(&sheet).volume().abs() < 1e-3);
     }
 }
