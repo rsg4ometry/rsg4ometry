@@ -2,8 +2,9 @@
 
 A pure-Rust toolkit for Geant4 geometry and GDML, modelled on
 [pyg4ometry](https://github.com/g4edge/pyg4ometry). It needs no Python,
-Geant4, CGAL or VTK; its only dependencies are `roxmltree`, `indexmap` and
-`thiserror`.
+Geant4, CGAL, OpenCascade, ROOT or VTK. Its dependencies are `roxmltree`,
+`indexmap` and `thiserror`, plus pure-Rust decompressors for ROOT files
+(`miniz_oxide`, `lz4_flex`, `ruzstd`, `lzma-rs`).
 
 ```rust
 use rsg4ometry::{analysis, gdml, mesh::MeshOptions};
@@ -32,6 +33,10 @@ gdml::write_file(&reg, "out.gdml")?;
 | `extent`, `mass` | `analysis::extent`, `analysis::mass`, `analysis::solid_volume` |
 | `visualisation` (VTK) | `analysis::scene_meshes` plus STL, OBJ, PLY and VTK export (open in ParaView or Blender) |
 | `convert.stl` | `convert::stl_to_registry` (STL to tessellated solid), `convert::registry_to_mesh_file` |
+| `fluka` | `fluka`: FLUKA input reader (fixed/free format, preprocessor, `$start_*` directives, `ROT-DEFI`, `LATTICE`, `MATERIAL`/`COMPOUND`/`ASSIGNMA`) and writer. `fluka::to_geant4` converts all bodies including `QUA`, and `fluka::from_geant4` converts every Geant4 solid to bodies and zones. Exact bodies are used where they exist, otherwise convex decompositions of meshes. |
+| `mcnp` | `mcnp`: MCNP deck reader and writer (surfaces, macrobodies and facets, cells with `#` complements, `LIKE BUT`, `U`/`FILL`/`TRCL`, `TRn`, `Mn`). Converts to and from FLUKA and Geant4. |
+| `pyoce` / `freecad` (STEP) | `step`: a STEP Part 21 parser and B-rep tessellator for planes, cylinders, cones, spheres, tori, surfaces of revolution and extrusion, and (rational) B-spline surfaces. Edges are lines, circles, ellipses, B-splines and polylines; faceted B-reps are also read. It handles assemblies (`NAUO`/`CDSR`/item-defined transformations, mapped items) and length units. Bodies become watertight tessellated solids, and products become assembly volumes. `step::write_file` exports faceted B-reps. |
+| `io.ROOTTGeo` | `root`: a ROOT file reader driven by the file's own `TStreamerInfo` (zlib/LZ4/ZSTD/XZ), with no ROOT installation. It converts a `TGeoManager` to a registry: all TGeo shapes, composite shapes, matrices including reflections, assemblies, X/Y/Z division nodes, and materials, mixtures, elements and isotopes. |
 
 ### Command-line tool
 
@@ -41,8 +46,16 @@ rsg4ometry tree     det.gdml --depth 3
 rsg4ometry check    det.gdml           # overlaps / protrusions / coplanar surfaces
 rsg4ometry mass     det.gdml --volume calo_lv
 rsg4ometry extent   det.gdml
-rsg4ometry convert  det.gdml det.vtk   # or .stl .obj .ply .gdml; input may be .stl
+rsg4ometry convert  det.gdml det.vtk   # or .stl .obj .ply .gdml
+rsg4ometry convert  det.gdml det.inp   # Geant4 -> FLUKA
+rsg4ometry convert  deck.mcnp det.gdml # MCNP -> Geant4 (also .i)
+rsg4ometry convert  part.step det.gdml --material G4_Al
+rsg4ometry convert  geom.root det.gdml # TGeo -> Geant4
 ```
+
+Every command accepts `.gdml`, `.inp` (FLUKA), `.mcnp`/`.i` (MCNP),
+`.step`/`.stp`, `.root` and `.stl` inputs. Use `--format` / `--to` to
+override the format chosen from the file extension.
 
 ## Conventions
 
@@ -68,10 +81,28 @@ rsg4ometry convert  det.gdml det.vtk   # or .stl .obj .ply .gdml; input may be .
   two files whose entity include is missing from that repository.
 * Writer output validates against the official GDML XSD, apart from content
   passed through unchanged from input files that already violate the schema.
+* FLUKA → Geant4: 216 of the 217 FLUKA files in the test data convert. The
+  remaining one references an undefined body. Region membership of sampled
+  points agrees with the FLUKA zone expressions to better than 0.5%.
+* Geant4 → FLUKA → re-read: 224 of the 227 GDML test files tried convert
+  (the 3 failures are invalid inputs). Point membership agrees with the
+  Geant4 volume tree, apart from inputs with overlaps and about 1% on
+  solids approximated by meshes (e.g. tori). Geant4 → MCNP → FLUKA reproduces the regions exactly (271
+  files).
+* STEP: all 10 test files are read with watertight bodies. Assembly
+  placements, units and B-spline surfaces are checked. GDML → STEP → re-read
+  preserves volumes.
+* ROOT: the TGeo files of the test data reproduce the volumes and extents of
+  the corresponding GDML files (`tests/root.rs`; set
+  `RSG4OMETRY_TESTDATA` to a checkout of `g4edge/testdata` to run it).
 
 ## Not implemented (vs pyg4ometry)
 
-* FLUKA, MCNP, FreeCAD/STEP and ROOT (TGeo) converters.
+* Writing ROOT files (TGeo is import only, as in pyg4ometry).
+* IGES and the FreeCAD document format. STEP is read without a CAD kernel,
+  so it covers B-rep surfaces but not CSG trees from CAD history.
+* TGeo division patterns other than along x, y, z and radial
+  (`TGeoNodeOffset` with other finders is skipped with a warning).
 * Interactive VTK viewer. Export a mesh and use ParaView or Blender instead.
 * Exact CGAL/NEF booleans. The BSP engine (as in pyg4ometry's `pycsg`
   backend) can leave slivers in degenerate configurations. Overlap

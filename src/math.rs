@@ -261,6 +261,139 @@ impl Affine {
     }
 }
 
+impl Mat3 {
+    /// Matrix whose columns are `a`, `b`, `c`.
+    pub fn from_cols(a: Vec3, b: Vec3, c: Vec3) -> Mat3 {
+        Mat3 { m: [[a.x, b.x, c.x], [a.y, b.y, c.y], [a.z, b.z, c.z]] }
+    }
+    /// Column `j`.
+    pub fn col(&self, j: usize) -> Vec3 {
+        v3(self.m[0][j], self.m[1][j], self.m[2][j])
+    }
+    /// A right-handed orthonormal frame whose third column is `axis`.
+    pub fn frame_z(axis: Vec3) -> Mat3 {
+        let z = axis.normalized();
+        let helper = if z.x.abs() < 0.9 { v3(1.0, 0.0, 0.0) } else { v3(0.0, 1.0, 0.0) };
+        let x = (helper - z * helper.dot(z)).normalized();
+        let y = z.cross(x);
+        Mat3::from_cols(x, y, z)
+    }
+    /// Right-handed orthonormal frame from (approximately) orthogonal
+    /// axis directions `a`, `b`, `c` (Gram-Schmidt on `a`, `b`; `c` only
+    /// fixes the handedness, which must be right-handed).
+    pub fn frame_xy(a: Vec3, b: Vec3) -> Mat3 {
+        let x = a.normalized();
+        let y = (b - x * b.dot(x)).normalized();
+        Mat3::from_cols(x, y, x.cross(y))
+    }
+    /// Is the matrix a rotation (orthonormal, det +1) up to a uniform
+    /// scale factor? Returns the scale factor if so.
+    #[allow(clippy::needless_range_loop)]
+    pub fn similarity_scale(&self) -> Option<f64> {
+        let mt = self.transpose() * *self;
+        let s2 = (mt.m[0][0] + mt.m[1][1] + mt.m[2][2]) / 3.0;
+        if s2 <= 0.0 {
+            return None;
+        }
+        for i in 0..3 {
+            for j in 0..3 {
+                let e = if i == j { s2 } else { 0.0 };
+                if (mt.m[i][j] - e).abs() > 1e-9 * s2 {
+                    return None;
+                }
+            }
+        }
+        if self.det() <= 0.0 {
+            return None;
+        }
+        Some(s2.sqrt())
+    }
+    pub fn is_identity(&self, tol: f64) -> bool {
+        (0..3).all(|i| (0..3).all(|j| (self.m[i][j] - if i == j { 1.0 } else { 0.0 }).abs() <= tol))
+    }
+}
+
+impl Affine {
+    pub fn is_identity(&self, tol: f64) -> bool {
+        self.m.is_identity(tol) && self.t.length() <= tol
+    }
+    /// Apply only the linear part (for direction vectors).
+    pub fn apply_vector(&self, v: Vec3) -> Vec3 {
+        self.m * v
+    }
+}
+
+/// Axis-aligned bounding box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aabb {
+    pub min: Vec3,
+    pub max: Vec3,
+}
+
+impl Aabb {
+    pub fn new(min: Vec3, max: Vec3) -> Aabb {
+        Aabb { min, max }
+    }
+    /// Bounding box of a set of points (None if empty).
+    pub fn from_points(pts: impl IntoIterator<Item = Vec3>) -> Option<Aabb> {
+        let mut it = pts.into_iter();
+        let first = it.next()?;
+        let mut b = Aabb { min: first, max: first };
+        for p in it {
+            b.min = b.min.min(p);
+            b.max = b.max.max(p);
+        }
+        Some(b)
+    }
+    pub fn centre(&self) -> Vec3 {
+        (self.min + self.max) * 0.5
+    }
+    pub fn size(&self) -> Vec3 {
+        self.max - self.min
+    }
+    /// Length of the diagonal.
+    pub fn diagonal(&self) -> f64 {
+        self.size().length()
+    }
+    pub fn union(&self, o: &Aabb) -> Aabb {
+        Aabb { min: self.min.min(o.min), max: self.max.max(o.max) }
+    }
+    /// Intersection, or None if disjoint.
+    pub fn intersection(&self, o: &Aabb) -> Option<Aabb> {
+        let min = self.min.max(o.min);
+        let max = self.max.min(o.max);
+        if min.x > max.x || min.y > max.y || min.z > max.z {
+            None
+        } else {
+            Some(Aabb { min, max })
+        }
+    }
+    pub fn overlaps(&self, o: &Aabb) -> bool {
+        self.intersection(o).is_some()
+    }
+    pub fn expanded(&self, d: f64) -> Aabb {
+        let e = v3(d, d, d);
+        Aabb { min: self.min - e, max: self.max + e }
+    }
+    pub fn corners(&self) -> [Vec3; 8] {
+        let (a, b) = (self.min, self.max);
+        [
+            v3(a.x, a.y, a.z),
+            v3(b.x, a.y, a.z),
+            v3(a.x, b.y, a.z),
+            v3(b.x, b.y, a.z),
+            v3(a.x, a.y, b.z),
+            v3(b.x, a.y, b.z),
+            v3(a.x, b.y, b.z),
+            v3(b.x, b.y, b.z),
+        ]
+    }
+    /// Bounding box of this box after an affine transform.
+    pub fn transformed(&self, t: &Affine) -> Aabb {
+        Aabb::from_points(self.corners().iter().map(|p| t.apply(*p))).unwrap()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

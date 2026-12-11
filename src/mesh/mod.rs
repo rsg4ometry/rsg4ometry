@@ -101,6 +101,39 @@ impl Mesh {
         edges.iter().all(|(&(a, b), &n)| n == 1 && edges.get(&(b, a)) == Some(&1))
     }
 
+    /// Point-in-solid test by ray parity (the mesh must be closed).
+    pub fn contains(&self, p: Vec3) -> bool {
+        // an irrational-ish direction avoids hitting edges exactly
+        let d = Vec3::new(0.5773502691896258, 0.6123724356957945, 0.5400617248673217);
+        let mut hits = 0;
+        for t in &self.triangles {
+            let (a, b, c) = (self.vertices[t[0]], self.vertices[t[1]], self.vertices[t[2]]);
+            // Moeller-Trumbore
+            let e1 = b - a;
+            let e2 = c - a;
+            let h = d.cross(e2);
+            let det = e1.dot(h);
+            if det.abs() < 1e-15 {
+                continue;
+            }
+            let f = 1.0 / det;
+            let s = p - a;
+            let u = f * s.dot(h);
+            if !(0.0..=1.0).contains(&u) {
+                continue;
+            }
+            let q = s.cross(e1);
+            let v = f * d.dot(q);
+            if v < 0.0 || u + v > 1.0 {
+                continue;
+            }
+            if f * e2.dot(q) > 0.0 {
+                hits += 1;
+            }
+        }
+        hits % 2 == 1
+    }
+
     fn normal(&self, t: &[usize; 3]) -> Vec3 {
         let (a, b, c) = (self.vertices[t[0]], self.vertices[t[1]], self.vertices[t[2]]);
         (b - a).cross(c - a).normalized()

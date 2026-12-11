@@ -57,3 +57,53 @@ pub fn registry_to_mesh_file(reg: &Registry, path: impl AsRef<Path>, skip_world:
     crate::mesh::write_meshes(path, &meshes)?;
     Ok(meshes)
 }
+
+/// Result of a format conversion: the converted model plus warnings
+/// about approximations or skipped items.
+#[derive(Clone, Debug)]
+pub struct Converted<T> {
+    pub model: T,
+    pub warnings: Vec<String>,
+}
+
+/// GDML placement (position in mm, rotation in rad, scale for
+/// reflections) reproducing the rigid transform `a`.
+pub fn placement_from_affine(a: &crate::math::Affine) -> Placement {
+    let mut m = a.m;
+    let mut p = Placement::new();
+    if m.det() < 0.0 {
+        // reflect z: m = m' * diag(1,1,-1)
+        m = m * crate::math::Mat3::scale(crate::math::v3(1.0, 1.0, -1.0));
+        p = p.with_scale(1.0, 1.0, -1.0);
+    }
+    if a.t.length() > 0.0 {
+        p = p.with_position(a.t.x, a.t.y, a.t.z, "mm");
+    }
+    if !m.is_identity(1e-15) {
+        let r = m.to_gdml_rotation();
+        p = p.with_rotation(r.x, r.y, r.z, "rad");
+    }
+    p
+}
+
+/// A solid together with the transform from its own frame to a common
+/// reference frame (used when building boolean trees).
+#[derive(Clone, Debug)]
+pub struct PlacedSolid {
+    pub solid: String,
+    pub frame: crate::math::Affine,
+}
+
+/// Add the boolean `a op b` (both given in the common frame) as solid
+/// `name`; the result lives in `a`'s frame.
+pub fn boolean_solid(reg: &mut Registry, name: &str, op: crate::solid::BoolOp, a: &PlacedSolid, b: &PlacedSolid) -> Result<PlacedSolid> {
+    let rel = a.frame.inverse().compose(&b.frame);
+    let pl = placement_from_affine(&rel);
+    let s = match op {
+        crate::solid::BoolOp::Union => Solid::union(name, &a.solid, &b.solid, pl),
+        crate::solid::BoolOp::Subtraction => Solid::subtraction(name, &a.solid, &b.solid, pl),
+        crate::solid::BoolOp::Intersection => Solid::intersection(name, &a.solid, &b.solid, pl),
+    };
+    reg.add_solid(s)?;
+    Ok(PlacedSolid { solid: name.to_string(), frame: a.frame })
+}

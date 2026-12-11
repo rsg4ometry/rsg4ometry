@@ -292,11 +292,8 @@ impl<'a> Parser<'a> {
 
     fn expr(&mut self, min_bp: u8) -> Result<Ast> {
         let mut lhs = self.primary()?;
-        loop {
-            let op = match self.peek() {
-                Some(Tok::Op(op)) => *op,
-                _ => break,
-            };
+        while let Some(Tok::Op(op)) = self.peek() {
+            let op = *op;
             let Some((l, r)) = Self::infix_bp(op) else { break };
             if l < min_bp {
                 break;

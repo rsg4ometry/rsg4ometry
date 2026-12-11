@@ -19,7 +19,7 @@ fn try_check(reg: &Registry, name: &str, expected: f64, rel: f64, closed: bool) 
     let m = Mesher::with_options(reg, opts());
     let c = m.solid(name).map_err(|e| format!("{name}: {e}"))?;
     let v = c.volume();
-    if !(v > 0.0) {
+    if v.is_nan() || v <= 0.0 {
         return Err(format!("{name}: non-positive volume {v} (inverted normals?)"));
     }
     if ((v - expected) / expected).abs() >= rel {

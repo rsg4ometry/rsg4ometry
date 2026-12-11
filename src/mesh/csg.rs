@@ -90,6 +90,13 @@ fn split_polygon(
     front: &mut Vec<Polygon>,
     back: &mut Vec<Polygon>,
 ) {
+    // A polygon is always coplanar with its own plane, even when (for
+    // slivers with an imprecise normal) its vertices are not within
+    // EPSILON of it; otherwise BSP construction can split it forever.
+    if poly.plane == *plane {
+        cop_front.push(poly);
+        return;
+    }
     let mut ptype = 0u8;
     let mut types = Vec::with_capacity(poly.vertices.len());
     for v in &poly.vertices {
@@ -147,6 +154,105 @@ fn split_polygon(
                 }
         }
     }
+}
+
+/// Convex polytope `{x : n·x < w for all planes} ∩ [lo, hi]`.
+///
+/// Returns the de-duplicated planes and the outward-oriented faces, each
+/// tagged with the index of its plane (`None` for faces of the box), or
+/// `None` if the polytope is empty or degenerate.
+#[allow(clippy::type_complexity)]
+pub fn convex_polytope(planes: &[Plane], lo: Vec3, hi: Vec3) -> Option<(Vec<Plane>, Vec<(Option<usize>, Vec<Vec3>)>)> {
+    let mut uniq: Vec<Plane> = Vec::new();
+    for p in planes {
+        if !uniq.iter().any(|q| q.normal.dot(p.normal) > 1.0 - 1e-12 && (q.w - p.w).abs() < 1e-9 * (1.0 + p.w.abs())) {
+            uniq.push(*p);
+        }
+    }
+    let c = [
+        lo,
+        Vec3::new(hi.x, lo.y, lo.z),
+        Vec3::new(hi.x, hi.y, lo.z),
+        Vec3::new(lo.x, hi.y, lo.z),
+        Vec3::new(lo.x, lo.y, hi.z),
+        Vec3::new(hi.x, lo.y, hi.z),
+        hi,
+        Vec3::new(lo.x, hi.y, hi.z),
+    ];
+    let quads = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [2, 3, 7, 6], [1, 2, 6, 5], [0, 4, 7, 3]];
+    let mut faces: Vec<(Option<usize>, Vec<Vec3>)> = quads.iter().map(|q| (None, q.iter().map(|&i| c[i]).collect())).collect();
+    let scale = (hi - lo).length().max(1e-9);
+    let eps = 1e-10 * scale;
+    for (pi, p) in uniq.iter().enumerate() {
+        let mut out = Vec::new();
+        let mut cut: Vec<Vec3> = Vec::new();
+        for (tag, poly) in &faces {
+            let mut np = Vec::new();
+            let k = poly.len();
+            for i in 0..k {
+                let (a, b) = (poly[i], poly[(i + 1) % k]);
+                let (da, db) = (p.normal.dot(a) - p.w, p.normal.dot(b) - p.w);
+                if da <= eps {
+                    np.push(a);
+                }
+                if (da < -eps && db > eps) || (da > eps && db < -eps) {
+                    let x = a + (b - a) * (da / (da - db));
+                    np.push(x);
+                    cut.push(x);
+                } else if da.abs() <= eps {
+                    cut.push(a);
+                }
+            }
+            if np.len() >= 3 {
+                out.push((*tag, np));
+            }
+        }
+        if out.is_empty() {
+            return None;
+        }
+        // cap polygon on the plane, counter-clockwise around the normal
+        if cut.len() >= 3 {
+            let cen = cut.iter().fold(Vec3::ZERO, |s, v| s + *v) * (1.0 / cut.len() as f64);
+            let far = cut.iter().copied().max_by(|a, b| (*a - cen).length().total_cmp(&(*b - cen).length())).unwrap();
+            if (far - cen).length() > eps {
+                let u = (far - cen).normalized();
+                let w = p.normal.cross(u);
+                cut.sort_by(|a, b| {
+                    let (x, y) = (*a - cen, *b - cen);
+                    x.dot(w).atan2(x.dot(u)).total_cmp(&y.dot(w).atan2(y.dot(u)))
+                });
+                cut.dedup_by(|a, b| (*a - *b).length() < eps * 10.0);
+                while cut.len() > 1 && (cut[0] - *cut.last().unwrap()).length() < eps * 10.0 {
+                    cut.pop();
+                }
+                if cut.len() >= 3 {
+                    out.push((Some(pi), cut));
+                }
+            }
+        }
+        faces = out;
+    }
+    let area = |poly: &[Vec3]| -> f64 {
+        let mut s = Vec3::ZERO;
+        for i in 1..poly.len().saturating_sub(1) {
+            s += (poly[i] - poly[0]).cross(poly[i + 1] - poly[0]);
+        }
+        s.length() * 0.5
+    };
+    faces.retain(|(_, f)| area(f) > 1e-12 * scale * scale);
+    if faces.len() < 4 {
+        return None;
+    }
+    let o = faces[0].1[0];
+    let vol: f64 = faces
+        .iter()
+        .map(|(_, f)| (1..f.len() - 1).map(|i| (f[0] - o).dot((f[i] - o).cross(f[i + 1] - o))).sum::<f64>())
+        .sum::<f64>()
+        / 6.0;
+    if vol < 1e-9 * scale * scale * scale {
+        return None;
+    }
+    Some((uniq, faces))
 }
 
 #[derive(Clone, Debug)]
@@ -285,6 +391,65 @@ impl Csg {
     pub fn from_loops(loops: Vec<Vec<Vec3>>) -> Csg {
         Csg { polygons: loops.into_iter().filter_map(Polygon::new).collect() }
     }
+    /// Convex decomposition from the solid cells of a BSP tree built on
+    /// the polygons. Each cell is the set `{x : n·x < w}` for all its
+    /// planes (plane normals point out of the cell).
+    pub fn convex_cells(&self) -> Vec<Vec<Plane>> {
+        let mut out = Vec::new();
+        if self.polygons.is_empty() {
+            return out;
+        }
+        let mut stack: Vec<(Vec<Polygon>, Vec<Plane>)> = vec![(self.polygons.clone(), Vec::new())];
+        while let Some((polys, path)) = stack.pop() {
+            // splitter: fewest polygon splits, then best balance, among a
+            // sample of candidate planes
+            let n = polys.len();
+            let step = (n / 32).max(1);
+            let mut best = (usize::MAX, 0);
+            for ci in (0..n).step_by(step) {
+                let pl = polys[ci].plane;
+                let (mut f, mut b, mut sp) = (0usize, 0usize, 0usize);
+                for p in &polys {
+                    let mut t = 0u8;
+                    for v in &p.vertices {
+                        let d = pl.normal.dot(*v) - pl.w;
+                        t |= if d < -EPSILON { BACK } else if d > EPSILON { FRONT } else { COPLANAR };
+                    }
+                    match t {
+                        FRONT => f += 1,
+                        BACK => b += 1,
+                        SPANNING => sp += 1,
+                        _ => {}
+                    }
+                }
+                let score = sp * 8 + f.abs_diff(b);
+                if score < best.0 {
+                    best = (score, ci);
+                }
+            }
+            let plane = polys[best.1].plane;
+            let (mut f, mut b, mut cf, mut cb) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            for p in polys {
+                split_polygon(&plane, p, &mut cf, &mut cb, &mut f, &mut b);
+            }
+            if !f.is_empty() {
+                let mut fp = path.clone();
+                let mut flipped = plane;
+                flipped.flip();
+                fp.push(flipped);
+                stack.push((f, fp));
+            }
+            let mut bp = path;
+            bp.push(plane);
+            if b.is_empty() {
+                out.push(bp);
+            } else {
+                stack.push((b, bp));
+            }
+        }
+        out
+    }
+
     pub fn is_empty(&self) -> bool {
         self.polygons.is_empty()
     }

@@ -10,24 +10,86 @@ const USAGE: &str = "\
 rsg4ometry - GDML geometry toolkit
 
 USAGE:
-  rsg4ometry info     <file.gdml>
-  rsg4ometry check    <file.gdml> [--volume LV] [--no-recursive] [--nslice N]
-  rsg4ometry convert  <in.gdml|in.stl> <out.{gdml,stl,obj,ply,vtk}> [--with-world] [--nslice N] [--nstack N]
-  rsg4ometry mass     <file.gdml> [--volume LV]
-  rsg4ometry extent   <file.gdml> [--volume LV]
-  rsg4ometry tree     <file.gdml> [--depth N]
+  rsg4ometry info     <in>
+  rsg4ometry check    <in> [--volume LV] [--no-recursive] [--nslice N]
+  rsg4ometry convert  <in> <out> [--with-world] [--nslice N] [--nstack N] [--volume LV] [--to FORMAT]
+  rsg4ometry mass     <in> [--volume LV]
+  rsg4ometry extent   <in> [--volume LV]
+  rsg4ometry tree     <in> [--depth N]
+
+INPUT formats (by extension, or --format FORMAT):
+  gdml (.gdml)   fluka (.inp)   mcnp (.mcnp, .i)   step (.step, .stp)
+  root (.root, TGeo)   stl (.stl)
+OUTPUT formats of `convert` (by extension, or --to FORMAT):
+  gdml   fluka (.inp)   mcnp (.mcnp, .i)   step (faceted, .step, .stp)
+  meshes: .stl .obj .ply .vtk
+OPTIONS for STEP input:
+  --material NAME   material of all bodies (default G4_Galactic)
+  --tolerance MM    chord tolerance of the tessellation (default 0.05)
 ";
 
 fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
 }
 
-fn load(path: &str) -> Result<Registry> {
-    if path.to_ascii_lowercase().ends_with(".stl") {
-        let stem = Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("stl");
-        convert::stl_to_registry(path, stem, "G4_Galactic", 10.0)
-    } else {
-        gdml::read_file(path)
+fn ext_format(path: &str) -> &'static str {
+    let lower = path.to_ascii_lowercase();
+    let ext = Path::new(&lower).extension().and_then(|e| e.to_str()).unwrap_or("").to_string();
+    match ext.as_str() {
+        "inp" => "fluka",
+        "mcnp" | "i" => "mcnp",
+        "step" | "stp" => "step",
+        "root" => "root",
+        "stl" => "stl",
+        "obj" | "ply" | "vtk" => "mesh",
+        _ => "gdml",
+    }
+}
+
+fn warn_all(w: &[String]) {
+    for w in w {
+        eprintln!("warning: {w}");
+    }
+}
+
+fn load(path: &str, args: &[String]) -> Result<Registry> {
+    let format = flag(args, "--format").unwrap_or_else(|| ext_format(path).to_string());
+    match format.as_str() {
+        "fluka" => {
+            let f = rsg4ometry::fluka::read_file(path)?;
+            let c = rsg4ometry::fluka::to_geant4(&f, &Default::default())?;
+            warn_all(&c.warnings);
+            Ok(c.model)
+        }
+        "mcnp" => {
+            let m = rsg4ometry::mcnp::read_file(path)?;
+            let c = rsg4ometry::mcnp::to_geant4(&m, &Default::default())?;
+            warn_all(&c.warnings);
+            Ok(c.model)
+        }
+        "step" => {
+            let mut o = rsg4ometry::step::StepOptions::default();
+            if let Some(m) = flag(args, "--material") {
+                o.material = m;
+            }
+            if let Some(t) = flag(args, "--tolerance").and_then(|s| s.parse().ok()) {
+                o.tess.chord_tolerance = t;
+            }
+            let c = rsg4ometry::step::read_file(path, &o)?;
+            warn_all(&c.warnings);
+            Ok(c.model)
+        }
+        "root" => {
+            let c = rsg4ometry::root::read_file(path, &Default::default())?;
+            warn_all(&c.warnings);
+            Ok(c.model)
+        }
+        "stl" => {
+            let stem = Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("stl");
+            convert::stl_to_registry(path, stem, "G4_Galactic", 10.0)
+        }
+        "gdml" => gdml::read_file(path),
+        f => Err(rsg4ometry::Error::Unsupported(format!("input format `{f}`"))),
     }
 }
 
@@ -65,7 +127,7 @@ fn run(args: &[String]) -> Result<bool> {
         eprint!("{USAGE}");
         return Ok(false);
     };
-    let reg = load(input)?;
+    let reg = load(input, args)?;
     let volume = || -> Result<String> {
         match flag(args, "--volume") {
             Some(v) => Ok(v),
@@ -107,12 +169,29 @@ fn run(args: &[String]) -> Result<bool> {
                 eprint!("{USAGE}");
                 return Ok(false);
             };
-            if out.to_ascii_lowercase().ends_with(".gdml") {
-                gdml::write_file(&reg, out)?;
-            } else {
-                let skip_world = !args.iter().any(|a| a == "--with-world");
-                let m = convert::registry_to_mesh_file(&reg, out, skip_world, mesh_opts(args))?;
-                println!("wrote {} meshes to {out}", m.len());
+            let to = flag(args, "--to").unwrap_or_else(|| ext_format(out).to_string());
+            match to.as_str() {
+                "gdml" => gdml::write_file(&reg, out)?,
+                "fluka" | "mcnp" => {
+                    let o = rsg4ometry::fluka::G4ToFlukaOptions { volume: flag(args, "--volume"), mesh: mesh_opts(args), ..Default::default() };
+                    if to == "fluka" {
+                        let c = rsg4ometry::fluka::from_geant4(&reg, &o)?;
+                        warn_all(&c.warnings);
+                        rsg4ometry::fluka::write_file(&c.model, out)?;
+                    } else {
+                        let c = rsg4ometry::mcnp::from_geant4(&reg, &o)?;
+                        warn_all(&c.warnings);
+                        rsg4ometry::mcnp::write_file(&c.model, out)?;
+                    }
+                }
+                "step" => rsg4ometry::step::write_file(&reg, out, mesh_opts(args))?,
+                "stl" | "mesh" => {
+                    let skip_world = !args.iter().any(|a| a == "--with-world");
+                    let m = convert::registry_to_mesh_file(&reg, out, skip_world, mesh_opts(args))?;
+                    println!("wrote {} meshes to {out}", m.len());
+                }
+                "root" => return Err(rsg4ometry::Error::Unsupported("writing ROOT files".into())),
+                f => return Err(rsg4ometry::Error::Unsupported(format!("output format `{f}`"))),
             }
         }
         _ => {

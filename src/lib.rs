@@ -11,6 +11,11 @@
 //!   geometry (booleans), volumes and areas, STL/OBJ/VTK/PLY export and STL import.
 //! * [`analysis`]: placement flattening, overlap checking, extents and
 //!   masses.
+//! * [`fluka`], [`mcnp`]: FLUKA and MCNP input readers/writers and
+//!   conversion to and from Geant4.
+//! * [`step`]: STEP (AP203/214/242) B-rep import as tessellated solids, and
+//!   faceted export.
+//! * [`root`]: ROOT `TGeoManager` import.
 //!
 //! ```no_run
 //! use rsg4ometry::{gdml, analysis};
@@ -29,11 +34,16 @@ pub mod convert;
 pub mod define;
 pub mod error;
 pub mod expr;
+pub mod fluka;
+pub mod mcnp;
+pub mod root;
+pub mod step;
 pub mod gdml;
 pub mod material;
 pub mod math;
 pub mod mesh;
 pub mod nist;
+pub mod quadric;
 pub mod registry;
 pub mod solid;
 pub mod surface;
@@ -44,7 +54,7 @@ pub use define::{Define, Placement, VecRef, Vector};
 pub use error::{Error, Result};
 pub use expr::Expr;
 pub use material::{Component, ComponentKind, Element, ElementKind, Isotope, Material, MaterialKind, Quantity};
-pub use math::{Affine, Mat3, Vec3};
+pub use math::{Aabb, Affine, Mat3, Vec3};
 pub use registry::{Registry, VolumeRef};
 pub use solid::{BoolOp, Facet, MultiUnionNode, RZPoint, Solid, SolidKind, XtruSection, ZPlane};
 pub use surface::{BorderSurface, OpticalSurface, SkinSurface};
