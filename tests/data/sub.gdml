@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gdml>
+  <define>
+    <constant name="bsize" value="5"/>
+  </define>
+  <materials/>
+  <solids>
+    <box name="box_s" x="bsize" y="bsize" z="bsize" lunit="cm"/>
+    <box name="sub_world_s" x="100" y="100" z="100"/>
+  </solids>
+  <structure>
+    <volume name="box_lv"><materialref ref="G4_Fe"/><solidref ref="box_s"/></volume>
+    <volume name="sub_world"><materialref ref="G4_AIR"/><solidref ref="sub_world_s"/>
+      <physvol name="inner"><volumeref ref="box_lv"/></physvol>
+    </volume>
+  </structure>
+  <setup name="Default" version="1.0"><world ref="sub_world"/></setup>
+</gdml>

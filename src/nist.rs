@@ -1,0 +1,196 @@
+//! Subset of the Geant4 NIST database: all elements (Z = 1..98) with
+//! their mean molar masses and the densities of the `G4_{symbol}` elemental
+//! materials, plus densities of commonly used `G4_` compound materials.
+//!
+//! Material compositions are not needed for GDML: Geant4 resolves any
+//! `G4_` name itself. Densities are used for mass computations.
+
+/// (Z, symbol, name, A [g/mole], density of `G4_{symbol}` [g/cm3])
+pub const ELEMENTS: &[(u32, &str, &str, f64, f64)] = &[
+    (1, "H", "Hydrogen", 1.00794, 8.3748e-05),
+    (2, "He", "Helium", 4.002602, 0.000166322),
+    (3, "Li", "Lithium", 6.941, 0.534),
+    (4, "Be", "Beryllium", 9.012182, 1.848),
+    (5, "B", "Boron", 10.811, 2.37),
+    (6, "C", "Carbon", 12.0107, 2.0),
+    (7, "N", "Nitrogen", 14.0067, 0.0011652),
+    (8, "O", "Oxygen", 15.9994, 0.00133151),
+    (9, "F", "Fluorine", 18.9984032, 0.00158029),
+    (10, "Ne", "Neon", 20.1797, 0.000838505),
+    (11, "Na", "Sodium", 22.98977, 0.971),
+    (12, "Mg", "Magnesium", 24.305, 1.74),
+    (13, "Al", "Aluminium", 26.981538, 2.699),
+    (14, "Si", "Silicon", 28.0855, 2.33),
+    (15, "P", "Phosphorus", 30.973761, 2.2),
+    (16, "S", "Sulfur", 32.065, 2.0),
+    (17, "Cl", "Chlorine", 35.453, 0.00299473),
+    (18, "Ar", "Argon", 39.948, 0.00166201),
+    (19, "K", "Potassium", 39.0983, 0.862),
+    (20, "Ca", "Calcium", 40.078, 1.55),
+    (21, "Sc", "Scandium", 44.95591, 2.989),
+    (22, "Ti", "Titanium", 47.867, 4.54),
+    (23, "V", "Vanadium", 50.9415, 6.11),
+    (24, "Cr", "Chromium", 51.9961, 7.18),
+    (25, "Mn", "Manganese", 54.938049, 7.44),
+    (26, "Fe", "Iron", 55.845, 7.874),
+    (27, "Co", "Cobalt", 58.9332, 8.9),
+    (28, "Ni", "Nickel", 58.6934, 8.902),
+    (29, "Cu", "Copper", 63.546, 8.96),
+    (30, "Zn", "Zinc", 65.39, 7.133),
+    (31, "Ga", "Gallium", 69.723, 5.904),
+    (32, "Ge", "Germanium", 72.64, 5.323),
+    (33, "As", "Arsenic", 74.9216, 5.73),
+    (34, "Se", "Selenium", 78.96, 4.5),
+    (35, "Br", "Bromine", 79.904, 0.0070721),
+    (36, "Kr", "Krypton", 83.8, 0.00347832),
+    (37, "Rb", "Rubidium", 85.4678, 1.532),
+    (38, "Sr", "Strontium", 87.62, 2.54),
+    (39, "Y", "Yttrium", 88.90585, 4.469),
+    (40, "Zr", "Zirconium", 91.224, 6.506),
+    (41, "Nb", "Niobium", 92.90638, 8.57),
+    (42, "Mo", "Molybdenum", 95.94, 10.22),
+    (43, "Tc", "Technetium", 97.907216, 11.5),
+    (44, "Ru", "Ruthenium", 101.07, 12.41),
+    (45, "Rh", "Rhodium", 102.9055, 12.41),
+    (46, "Pd", "Palladium", 106.42, 12.02),
+    (47, "Ag", "Silver", 107.8682, 10.5),
+    (48, "Cd", "Cadmium", 112.411, 8.65),
+    (49, "In", "Indium", 114.818, 7.31),
+    (50, "Sn", "Tin", 118.71, 7.31),
+    (51, "Sb", "Antimony", 121.76, 6.691),
+    (52, "Te", "Tellurium", 127.6, 6.24),
+    (53, "I", "Iodine", 126.90447, 4.93),
+    (54, "Xe", "Xenon", 131.293, 0.00548536),
+    (55, "Cs", "Caesium", 132.90545, 1.873),
+    (56, "Ba", "Barium", 137.327, 3.5),
+    (57, "La", "Lanthanum", 138.9055, 6.154),
+    (58, "Ce", "Cerium", 140.116, 6.657),
+    (59, "Pr", "Praseodymium", 140.90765, 6.71),
+    (60, "Nd", "Neodymium", 144.24, 6.9),
+    (61, "Pm", "Promethium", 144.912744, 7.22),
+    (62, "Sm", "Samarium", 150.36, 7.46),
+    (63, "Eu", "Europium", 151.964, 5.243),
+    (64, "Gd", "Gadolinium", 157.25, 7.9004),
+    (65, "Tb", "Terbium", 158.92534, 8.229),
+    (66, "Dy", "Dysprosium", 162.5, 8.55),
+    (67, "Ho", "Holmium", 164.93032, 8.795),
+    (68, "Er", "Erbium", 167.259, 9.066),
+    (69, "Tm", "Thulium", 168.93421, 9.321),
+    (70, "Yb", "Ytterbium", 173.04, 6.73),
+    (71, "Lu", "Lutetium", 174.967, 9.84),
+    (72, "Hf", "Hafnium", 178.49, 13.31),
+    (73, "Ta", "Tantalum", 180.9479, 16.654),
+    (74, "W", "Tungsten", 183.84, 19.3),
+    (75, "Re", "Rhenium", 186.207, 21.02),
+    (76, "Os", "Osmium", 190.23, 22.57),
+    (77, "Ir", "Iridium", 192.217, 22.42),
+    (78, "Pt", "Platinum", 195.078, 21.45),
+    (79, "Au", "Gold", 196.96655, 19.32),
+    (80, "Hg", "Mercury", 200.59, 13.546),
+    (81, "Tl", "Thallium", 204.3833, 11.72),
+    (82, "Pb", "Lead", 207.2, 11.35),
+    (83, "Bi", "Bismuth", 208.98038, 9.747),
+    (84, "Po", "Polonium", 208.982416, 9.32),
+    (85, "At", "Astatine", 209.987131, 9.32),
+    (86, "Rn", "Radon", 222.01757, 0.00900662),
+    (87, "Fr", "Francium", 223.019731, 1.0),
+    (88, "Ra", "Radium", 226.025403, 5.0),
+    (89, "Ac", "Actinium", 227.027747, 10.07),
+    (90, "Th", "Thorium", 232.0381, 11.72),
+    (91, "Pa", "Protactinium", 231.03588, 15.37),
+    (92, "U", "Uranium", 238.02891, 18.95),
+    (93, "Np", "Neptunium", 237.048167, 20.25),
+    (94, "Pu", "Plutonium", 244.064198, 19.84),
+    (95, "Am", "Americium", 243.061373, 13.67),
+    (96, "Cm", "Curium", 247.070347, 13.51),
+    (97, "Bk", "Berkelium", 247.070299, 14.0),
+    (98, "Cf", "Californium", 251.07958, 10.0),
+];
+
+/// Densities (g/cm3) of frequently used NIST compound materials.
+pub const COMPOUNDS: &[(&str, f64)] = &[
+    ("G4_Galactic", 1e-25),
+    ("G4_AIR", 0.00120479),
+    ("G4_WATER", 1.0),
+    ("G4_WATER_VAPOR", 0.000756182),
+    ("G4_STAINLESS-STEEL", 8.0),
+    ("G4_CONCRETE", 2.3),
+    ("G4_BRASS", 8.52),
+    ("G4_BRONZE", 8.82),
+    ("G4_GLASS_PLATE", 2.4),
+    ("G4_GLASS_LEAD", 6.22),
+    ("G4_PYREX_GLASS", 2.23),
+    ("G4_SILICON_DIOXIDE", 2.32),
+    ("G4_KAPTON", 1.42),
+    ("G4_MYLAR", 1.4),
+    ("G4_POLYETHYLENE", 0.94),
+    ("G4_POLYSTYRENE", 1.06),
+    ("G4_POLYPROPYLENE", 0.9),
+    ("G4_PLEXIGLASS", 1.19),
+    ("G4_TEFLON", 2.2),
+    ("G4_NYLON-6-6", 1.14),
+    ("G4_PLASTIC_SC_VINYLTOLUENE", 1.032),
+    ("G4_PbWO4", 8.28),
+    ("G4_BGO", 7.13),
+    ("G4_CESIUM_IODIDE", 4.51),
+    ("G4_SODIUM_IODIDE", 3.667),
+    ("G4_LITHIUM_FLUORIDE", 2.635),
+    ("G4_BARIUM_FLUORIDE", 4.89),
+    ("G4_CALCIUM_FLUORIDE", 3.18),
+    ("G4_lAr", 1.396),
+    ("G4_lH2", 0.0708),
+    ("G4_lN2", 0.807),
+    ("G4_lO2", 1.141),
+    ("G4_lKr", 2.418),
+    ("G4_lXe", 2.953),
+    ("G4_GRAPHITE", 2.21),
+    ("G4_CARBON_DIOXIDE", 0.00184212),
+    ("G4_METHANE", 0.000667151),
+    ("G4_BONE_COMPACT_ICRU", 1.85),
+    ("G4_BONE_CORTICAL_ICRP", 1.92),
+    ("G4_MUSCLE_SKELETAL_ICRP", 1.05),
+    ("G4_TISSUE_SOFT_ICRP", 1.03),
+    ("G4_LUNG_ICRP", 1.05),
+    ("G4_ADIPOSE_TISSUE_ICRP", 0.95),
+    ("G4_BLOOD_ICRP", 1.06),
+    ("G4_BRAIN_ICRP", 1.04),
+    ("G4_SKIN_ICRP", 1.09),
+    ("G4_A-150_TISSUE", 1.127),
+    ("G4_ALUMINUM_OXIDE", 3.97),
+    ("G4_FERRIC_OXIDE", 5.2),
+    ("G4_LEAD_OXIDE", 9.53),
+    ("G4_GALLIUM_ARSENIDE", 5.31),
+    ("G4_PARAFFIN", 0.93),
+    ("G4_POLYVINYL_CHLORIDE", 1.3),
+    ("G4_POLYCARBONATE", 1.2),
+    ("G4_CELLULOSE_CELLOPHANE", 1.42),
+    ("G4_PHOTO_EMULSION", 3.815),
+    ("G4_Pyrex_Glass", 2.23),
+    ("G4_KEVLAR", 1.44),
+    ("G4_DACRON", 1.4),
+    ("G4_NEOPRENE", 1.23),
+];
+
+/// Look up an element by symbol (e.g. `"Fe"`).
+pub fn element_by_symbol(sym: &str) -> Option<&'static (u32, &'static str, &'static str, f64, f64)> {
+    ELEMENTS.iter().find(|e| e.1 == sym)
+}
+
+/// Look up an element by atomic number.
+pub fn element_by_z(z: u32) -> Option<&'static (u32, &'static str, &'static str, f64, f64)> {
+    ELEMENTS.get((z as usize).wrapping_sub(1))
+}
+
+/// Density in g/cm3 of a NIST material (`G4_Fe`, `G4_AIR`, ...), if known.
+pub fn material_density(name: &str) -> Option<f64> {
+    if let Some(sym) = name.strip_prefix("G4_")
+        && let Some(e) = element_by_symbol(sym) {
+            return Some(e.4);
+        }
+    COMPOUNDS.iter().find(|c| c.0 == name).map(|c| c.1)
+}
+
+/// True if the name refers to a NIST material known by Geant4.
+pub fn is_nist_material(name: &str) -> bool {
+    name.starts_with("G4_")
+}
