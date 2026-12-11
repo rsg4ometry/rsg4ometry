@@ -5,4 +5,4 @@ mod xml;
 mod writer;
 
 pub use reader::{read_file, read_str};
-pub use writer::{write_file, write_string};
+pub use writer::{gmad_tester, write_file, write_gmad_tester, write_string};

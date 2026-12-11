@@ -30,11 +30,16 @@
 #![allow(clippy::large_enum_variant)]
 
 pub mod analysis;
+pub mod cli;
+pub mod compare;
 pub mod convert;
+pub mod edit;
 pub mod define;
 pub mod error;
 pub mod expr;
+pub mod features;
 pub mod fluka;
+pub mod fluka_data;
 pub mod mcnp;
 pub mod root;
 pub mod step;
@@ -43,11 +48,14 @@ pub mod material;
 pub mod math;
 pub mod mesh;
 pub mod nist;
+pub mod polygon2d;
 pub mod quadric;
 pub mod registry;
 pub mod solid;
 pub mod surface;
+pub mod transformation;
 pub mod units;
+pub mod visualisation;
 pub mod volume;
 
 pub use define::{Define, Placement, VecRef, Vector};
@@ -56,6 +64,6 @@ pub use expr::Expr;
 pub use material::{Component, ComponentKind, Element, ElementKind, Isotope, Material, MaterialKind, Quantity};
 pub use math::{Aabb, Affine, Mat3, Vec3};
 pub use registry::{Registry, VolumeRef};
-pub use solid::{BoolOp, Facet, MultiUnionNode, RZPoint, Solid, SolidKind, XtruSection, ZPlane};
+pub use solid::{BoolOp, Facet, MultiUnionNode, ParamValue, RZPoint, Solid, SolidKind, TwoVector, XtruSection, ZPlane};
 pub use surface::{BorderSurface, OpticalSurface, SkinSurface};
 pub use volume::{AssemblyVolume, Auxiliary, Axis, LogicalVolume, Parameter, ParamDims, PhysicalVolume, PvKind};

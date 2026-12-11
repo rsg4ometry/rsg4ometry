@@ -77,3 +77,60 @@ fn step_testdata() {
         }
     }
 }
+
+// ------------------------------------------------------------------ tests/io/test_RootReader.py
+
+/// Load a ROOT file (`root/{file}`): it must have a world volume whose
+/// geometry meshes into closed, non-empty meshes, without warnings.
+fn load_root(file: &str) -> Option<Registry> {
+    let d = data_dir()?;
+    let r = root::read_file(d.join(format!("root/{file}")), &Default::default()).unwrap_or_else(|e| panic!("{file}: {e}"));
+    assert!(r.warnings.is_empty(), "{file}: {:?}", r.warnings);
+    let world = r.model.world_volume().unwrap_or_else(|e| panic!("{file}: no world volume: {e}"));
+    let ms = scene_meshes(&r.model, world, None, true, Default::default()).unwrap_or_else(|e| panic!("{file}: {e}"));
+    assert!(!ms.is_empty(), "{file}: nothing placed");
+    for m in &ms {
+        assert!(m.mesh.volume() > 0.0, "{file}: {} has no volume", m.name);
+    }
+    Some(r.model)
+}
+
+macro_rules! root_cases {
+    ($($name:ident: $file:literal;)*) => {$(
+        #[test]
+        fn $name() {
+            load_root($file);
+        }
+    )*};
+}
+
+root_cases! {
+    root_t001_box: "T001_Box.root";
+    root_t002_tubs: "T002_Tubs.root";
+    root_t003_cut_tubs: "T003_CutTubs.root";
+    root_t004_cons: "T004_Cons.root";
+    root_t005_para: "T005_Para.root";
+    root_t006_trd: "T006_Trd.root";
+    root_t007_trap: "T007_Trap.root";
+    root_t008_sphere: "T008_Sphere.root";
+    root_t009_orb: "T009_Orb.root";
+    root_t010_torus: "T010_Torus.root";
+    root_t011_polycone: "T011_Polycone.root";
+    // generic polycone does not exist in ROOT
+    root_t013_polyhedra: "T013_Polyhedra.root";
+    root_t015_elliptical_tube: "T015_EllipticalTube.root";
+    root_t016_ellipsoid: "T016_Ellipsoid.root";
+    root_t017_elliptical_cone: "T017_EllipticalCone.root";
+    root_t018_paraboloid: "T018_Paraboloid.root";
+    root_t019_hyperboloid: "T019_Hyperboloid.root";
+    root_t021_extruded_solid: "T021_ExtrudedSolid.root";
+    root_t028_union: "T028_Union.root";
+    root_t029_subtraction: "T029_Subtraction.root";
+    root_t030_intersection: "T030_Intersection.root";
+    root_t033_tessellated_solid: "T033_TessellatedSolid.root";
+    root_t101_physical_logical: "T101_physical_logical.root";
+    root_t102_overlap_none: "T102_overlap_none.root";
+    root_t103_overlap_copl: "T103_overlap_copl.root";
+    root_t900_lht: "lht.root";
+    root_t901_box_placement: "T001_geant4Box2Fluka.root";
+}

@@ -25,6 +25,46 @@ pub fn mesh_to_tessellated(reg: &mut Registry, mesh: &Mesh, solid_name: &str) ->
     Ok(solid_name.to_string())
 }
 
+/// Tessellated solid lofted through polygons of equal point count (pyg4ometry
+/// `createTessellatedSolid`): the first polygon's fan, the side quads
+/// between consecutive polygons (two triangles each) and the last
+/// polygon's reversed fan. Each facet gets its own position defines
+/// `<name>_f<i>_v<k>` (in mm), as pyg4ometry writes them.
+pub fn create_tessellated_solid(reg: &mut Registry, name: &str, polygons: &[Vec<crate::Vec3>]) -> Result<String> {
+    if polygons.len() < 2 || polygons.iter().any(|p| p.len() != polygons[0].len() || p.len() < 3) {
+        return Err(crate::error::Error::Invalid(format!("createTessellatedSolid `{name}`: need 2+ polygons of equal size >= 3")));
+    }
+    let mut tris: Vec<[crate::Vec3; 3]> = Vec::new();
+    for w in polygons.windows(2) {
+        let (p1, p2) = (&w[0], &w[1]);
+        let n = p1.len();
+        for i in 1..n - 1 {
+            tris.push([p1[0], p1[i], p1[i + 1]]);
+        }
+        for i in 0..n {
+            let j = (i + 1) % n;
+            tris.push([p1[i], p2[i], p2[j]]);
+            tris.push([p1[i], p2[j], p1[j]]);
+        }
+    }
+    let p2 = polygons.last().unwrap();
+    for i in (2..p2.len()).rev() {
+        tris.push([p2[0], p2[i], p2[i - 1]]);
+    }
+    let mut facets = Vec::new();
+    for (f, t) in tris.iter().enumerate() {
+        let mut vs = Vec::new();
+        for (k, v) in t.iter().enumerate() {
+            let n = format!("{name}_f{f}_v{k}");
+            reg.add_position(&n, v.x, v.y, v.z, "mm")?;
+            vs.push(n);
+        }
+        facets.push(Facet { vertices: vs, relative: false });
+    }
+    reg.add_solid(Solid::new(name, SolidKind::Tessellated { facets }))?;
+    Ok(name.to_string())
+}
+
 /// Read an STL file into a new registry: a tessellated solid and logical
 /// volume `name` of `material`, placed in a box world with `margin` mm of
 /// clearance. The STL is assumed to be in mm.

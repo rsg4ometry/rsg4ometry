@@ -112,6 +112,10 @@ pub struct ParamDims {
 }
 
 impl ParamDims {
+    /// Dimensions element `tag` (e.g. `box_dimensions`) with attributes.
+    pub fn new(tag: &str, attrs: &[(&str, &str)]) -> Self {
+        ParamDims { tag: tag.into(), attrs: attrs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), children: Vec::new() }
+    }
     pub fn get(&self, k: &str) -> Option<&str> {
         self.attrs.iter().find(|a| a.0 == k).map(|a| a.1.as_str())
     }

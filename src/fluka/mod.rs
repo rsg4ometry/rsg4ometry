@@ -14,13 +14,19 @@
 
 mod body;
 mod from_geant4;
+mod cards;
+mod extruder;
+mod flair;
 mod reader;
 mod to_geant4;
 mod writer;
 
 pub use body::Body;
 pub use from_geant4::{from_geant4, G4ToFlukaOptions};
-pub use reader::{read_file, read_file_with_defines, read_str};
+pub use cards::{find_low_energy_neutron_data, UsrBdx, UsrBin, LOW_ENERGY_NEUTRON_DATA};
+pub use extruder::Extruder;
+pub use flair::Flair;
+pub use reader::{preprocess_file, read_file, read_file_with_defines, read_str};
 pub use to_geant4::{to_geant4, FlukaToG4Options};
 pub use writer::{write_file, write_string};
 
@@ -190,6 +196,43 @@ impl RotDefi {
         let m = r1 * r2;
         Affine::new(m, m * t)
     }
+}
+
+impl RotDefi {
+    /// Check the angle ranges FLUKA accepts (polar in [0, 180],
+    /// azimuth in [-180, 180] degrees), as pyg4ometry's `RotoTranslation`.
+    pub fn validate(&self) -> Result<()> {
+        if !(0.0..=180.0).contains(&self.polar) {
+            return Err(Error::Invalid(format!("ROT-DEFI {}: polar must be between 0 and 180 degrees: {}", self.name, self.polar)));
+        }
+        if !(-180.0..=180.0).contains(&self.azimuth) {
+            return Err(Error::Invalid(format!("ROT-DEFI {}: azimuth must be between -180 and 180 degrees: {}", self.name, self.azimuth)));
+        }
+        Ok(())
+    }
+}
+
+/// `ROT-DEFI` cards for Tait-Bryan xyz angles (radians), as pyg4ometry's
+/// `rotoTranslationFromTBxyz`: one card per non-zero angle, with the
+/// azimuth negated (FLUKA's passive convention).
+pub fn rotdefis_from_tbxyz(name: &str, tbxyz: [f64; 3]) -> Vec<RotDefi> {
+    [RotAxis::X, RotAxis::Y, RotAxis::Z]
+        .into_iter()
+        .zip(tbxyz)
+        .filter(|(_, a)| *a != 0.0)
+        .map(|(axis, a)| RotDefi::new(name, axis, 0.0, -a.to_degrees(), Vec3::ZERO))
+        .collect()
+}
+
+/// `ROT-DEFI` cards for a GDML-style `[rotation, translation]` pair
+/// (radians, mm), as pyg4ometry's `rotoTranslationFromTra2`: the
+/// rotation cards then, if non-zero, a translation card.
+pub fn rotdefis_from_tra2(name: &str, rotation: [f64; 3], translation: Vec3) -> Vec<RotDefi> {
+    let mut v = rotdefis_from_tbxyz(name, rotation);
+    if translation != Vec3::ZERO {
+        v.push(RotDefi::new(name, RotAxis::Z, 0.0, 0.0, translation));
+    }
+    v
 }
 
 /// The transformation of a (possibly recursive: several cards with the

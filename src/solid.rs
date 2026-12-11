@@ -486,3 +486,496 @@ impl Solid {
         v
     }
 }
+
+/// A 2D vector (pyg4ometry `geant4.solid.TwoVector`), e.g. a polygon
+/// vertex. Adding or subtracting a scalar applies it to both components.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TwoVector {
+    pub x: f64,
+    pub y: f64,
+}
+
+impl TwoVector {
+    pub fn new(x: f64, y: f64) -> Self {
+        TwoVector { x, y }
+    }
+}
+
+impl std::fmt::Display for TwoVector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "[{}, {}]", self.x, self.y)
+    }
+}
+
+impl std::ops::Index<usize> for TwoVector {
+    type Output = f64;
+    fn index(&self, i: usize) -> &f64 {
+        match i {
+            0 => &self.x,
+            1 => &self.y,
+            _ => panic!("TwoVector index {i} out of range"),
+        }
+    }
+}
+
+impl TwoVector {
+    /// Checked indexing (`None` beyond 1).
+    pub fn get(&self, i: usize) -> Option<f64> {
+        match i {
+            0 => Some(self.x),
+            1 => Some(self.y),
+            _ => None,
+        }
+    }
+}
+
+impl std::ops::Add for TwoVector {
+    type Output = TwoVector;
+    fn add(self, o: TwoVector) -> TwoVector {
+        TwoVector::new(self.x + o.x, self.y + o.y)
+    }
+}
+impl std::ops::Add<f64> for TwoVector {
+    type Output = TwoVector;
+    fn add(self, o: f64) -> TwoVector {
+        TwoVector::new(self.x + o, self.y + o)
+    }
+}
+impl std::ops::Sub for TwoVector {
+    type Output = TwoVector;
+    fn sub(self, o: TwoVector) -> TwoVector {
+        TwoVector::new(self.x - o.x, self.y - o.y)
+    }
+}
+impl std::ops::Sub<f64> for TwoVector {
+    type Output = TwoVector;
+    fn sub(self, o: f64) -> TwoVector {
+        TwoVector::new(self.x - o, self.y - o)
+    }
+}
+impl std::ops::Mul<f64> for TwoVector {
+    type Output = TwoVector;
+    fn mul(self, o: f64) -> TwoVector {
+        TwoVector::new(self.x * o, self.y * o)
+    }
+}
+
+// ------------------------------------------------------------ evaluated parameters
+
+/// An evaluated solid parameter (with units applied: mm, rad).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ParamValue {
+    Num(f64),
+    List(Vec<ParamValue>),
+}
+
+impl ParamValue {
+    /// Equal within an absolute tolerance (element-wise for lists).
+    pub fn close_abs(&self, o: &ParamValue, tol: f64) -> bool {
+        match (self, o) {
+            (ParamValue::Num(a), ParamValue::Num(b)) => (a - b).abs() <= tol || (a.is_nan() && b.is_nan()),
+            (ParamValue::List(a), ParamValue::List(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.close_abs(y, tol)),
+            _ => false,
+        }
+    }
+    /// The number, if a scalar.
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            ParamValue::Num(v) => Some(*v),
+            ParamValue::List(_) => None,
+        }
+    }
+    /// Flattened numbers.
+    pub fn to_vec(&self) -> Vec<f64> {
+        match self {
+            ParamValue::Num(v) => vec![*v],
+            ParamValue::List(l) => l.iter().flat_map(|x| x.to_vec()).collect(),
+        }
+    }
+    /// Equal within a relative tolerance (element-wise for lists).
+    pub fn close(&self, o: &ParamValue, tol: f64) -> bool {
+        match (self, o) {
+            (ParamValue::Num(a), ParamValue::Num(b)) => a == b || (a != &0.0 && ((b - a) / a).abs() <= tol) || (*a == 0.0 && b.abs() <= tol * 1e-3),
+            (ParamValue::List(a), ParamValue::List(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.close(y, tol)),
+            _ => false,
+        }
+    }
+}
+
+impl std::fmt::Display for ParamValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ParamValue::Num(v) => write!(f, "{v}"),
+            ParamValue::List(l) => {
+                f.write_str("[")?;
+                for (i, v) in l.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{v}")?;
+                }
+                f.write_str("]")
+            }
+        }
+    }
+}
+
+const ANGLE_ATTRS: &[&str] = &[
+    "startphi", "deltaphi", "starttheta", "deltatheta", "alpha", "theta", "phi", "alpha1", "alpha2", "inst", "outst", "PhiTwist", "Theta",
+    "Phi", "Alph", "twistedangle",
+];
+const UNITLESS_ATTRS: &[&str] = &["lowX", "lowY", "lowZ", "highX", "highY", "highZ"];
+
+/// Evaluated parameters of a solid, in a fixed order per solid type.
+pub fn solid_parameters(reg: &crate::registry::Registry, s: &Solid) -> crate::error::Result<Vec<(String, ParamValue)>> {
+    let lu = crate::units::unit_value(&s.lunit)?;
+    let au = crate::units::unit_value(&s.aunit)?;
+    let num = |e| -> crate::error::Result<ParamValue> { Ok(ParamValue::Num(reg.eval(e)?)) };
+    let len = |e| -> crate::error::Result<ParamValue> { Ok(ParamValue::Num(reg.eval(e)? * lu)) };
+    let ang = |e| -> crate::error::Result<ParamValue> { Ok(ParamValue::Num(reg.eval(e)? * au)) };
+    let vec = |v: crate::math::Vec3| ParamValue::List(v.to_array().iter().map(|x| ParamValue::Num(*x)).collect());
+    let placement = |p: &Placement, out: &mut Vec<(String, ParamValue)>, prefix: &str| -> crate::error::Result<()> {
+        let pos = p.position.as_ref().map(|v| reg.eval_vecref(v)).transpose()?.unwrap_or_default();
+        let rot = p.rotation.as_ref().map(|v| reg.eval_vecref(v)).transpose()?.unwrap_or_default();
+        out.push((format!("{prefix}position"), vec(pos)));
+        out.push((format!("{prefix}rotation"), vec(rot)));
+        Ok(())
+    };
+    let mut out = Vec::new();
+    if let Some((_, attrs)) = s.kind.simple_gdml() {
+        for (a, e) in attrs {
+            let v = if ANGLE_ATTRS.contains(&a) {
+                ang(e)?
+            } else if UNITLESS_ATTRS.contains(&a) {
+                num(e)?
+            } else {
+                len(e)?
+            };
+            out.push((a.to_string(), v));
+        }
+        return Ok(out);
+    }
+    let list = |v: Vec<ParamValue>| ParamValue::List(v);
+    match &s.kind {
+        SolidKind::Polycone { startphi, deltaphi, zplanes } | SolidKind::Polyhedra { startphi, deltaphi, zplanes, .. } => {
+            out.push(("startphi".into(), ang(startphi)?));
+            out.push(("deltaphi".into(), ang(deltaphi)?));
+            if let SolidKind::Polyhedra { numsides, .. } = &s.kind {
+                out.push(("numsides".into(), num(numsides)?));
+            }
+            out.push(("z".into(), list(zplanes.iter().map(|p| len(&p.z)).collect::<crate::error::Result<_>>()?)));
+            out.push(("rmin".into(), list(zplanes.iter().map(|p| len(&p.rmin)).collect::<crate::error::Result<_>>()?)));
+            out.push(("rmax".into(), list(zplanes.iter().map(|p| len(&p.rmax)).collect::<crate::error::Result<_>>()?)));
+        }
+        SolidKind::GenericPolycone { startphi, deltaphi, rz } | SolidKind::GenericPolyhedra { startphi, deltaphi, rz, .. } => {
+            out.push(("startphi".into(), ang(startphi)?));
+            out.push(("deltaphi".into(), ang(deltaphi)?));
+            if let SolidKind::GenericPolyhedra { numsides, .. } = &s.kind {
+                out.push(("numsides".into(), num(numsides)?));
+            }
+            out.push(("r".into(), list(rz.iter().map(|p| len(&p.r)).collect::<crate::error::Result<_>>()?)));
+            out.push(("z".into(), list(rz.iter().map(|p| len(&p.z)).collect::<crate::error::Result<_>>()?)));
+        }
+        SolidKind::Tet { vertices } => {
+            for (i, v) in vertices.iter().enumerate() {
+                out.push((format!("vertex{}", i + 1), vec(reg.eval_vecref(&VecRef::Ref(v.clone()))? * lu)));
+            }
+        }
+        SolidKind::ExtrudedSolid { polygon, sections } => {
+            out.push((
+                "polygon".into(),
+                list(polygon.iter().map(|[x, y]| Ok(list(vec![len(x)?, len(y)?]))).collect::<crate::error::Result<_>>()?),
+            ));
+            out.push((
+                "sections".into(),
+                list(
+                    sections
+                        .iter()
+                        .map(|z| Ok(list(vec![len(&z.z)?, len(&z.x_offset)?, len(&z.y_offset)?, num(&z.scale)?])))
+                        .collect::<crate::error::Result<_>>()?,
+                ),
+            ));
+        }
+        SolidKind::Tessellated { facets } => {
+            let mut fl = Vec::new();
+            for f in facets {
+                let mut vs = Vec::new();
+                for v in &f.vertices {
+                    vs.push(vec(reg.eval_vecref(&VecRef::Ref(v.clone()))? * lu));
+                }
+                fl.push(list(vs));
+            }
+            out.push(("facets".into(), list(fl)));
+        }
+        SolidKind::Boolean { placement: p, first_placement, .. } => {
+            placement(first_placement, &mut out, "first ")?;
+            placement(p, &mut out, "")?;
+        }
+        SolidKind::MultiUnion { nodes } => {
+            for (i, n) in nodes.iter().enumerate() {
+                placement(&n.placement, &mut out, &format!("node {i} "))?;
+            }
+        }
+        SolidKind::Scaled { scale, .. } => {
+            out.push(("scale".into(), vec(reg.eval_vecref(scale)?)));
+        }
+        _ => {}
+    }
+    Ok(out)
+}
+
+
+/// pyg4ometry parameter names (`varNames`) and the GDML attributes or
+/// [`solid_parameters`] entries they correspond to. A name mapped to
+/// several entries gives a list.
+fn pyg4_parameter_names(type_name: &str) -> &'static [(&'static str, &'static [&'static str])] {
+    match type_name {
+        "Box" => &[("pX", &["x"]), ("pY", &["y"]), ("pZ", &["z"])],
+        "Tubs" => &[("pRMin", &["rmin"]), ("pRMax", &["rmax"]), ("pDz", &["z"]), ("pSPhi", &["startphi"]), ("pDPhi", &["deltaphi"])],
+        "CutTubs" => &[
+            ("pRMin", &["rmin"]),
+            ("pRMax", &["rmax"]),
+            ("pDz", &["z"]),
+            ("pSPhi", &["startphi"]),
+            ("pDPhi", &["deltaphi"]),
+            ("pLowNorm", &["lowX", "lowY", "lowZ"]),
+            ("pHighNorm", &["highX", "highY", "highZ"]),
+        ],
+        "Cons" => &[
+            ("pRmin1", &["rmin1"]),
+            ("pRmin2", &["rmin2"]),
+            ("pRmax1", &["rmax1"]),
+            ("pRmax2", &["rmax2"]),
+            ("pDz", &["z"]),
+            ("pSPhi", &["startphi"]),
+            ("pDPhi", &["deltaphi"]),
+        ],
+        "Para" => &[("pX", &["x"]), ("pY", &["y"]), ("pZ", &["z"]), ("pAlpha", &["alpha"]), ("pTheta", &["theta"]), ("pPhi", &["phi"])],
+        "Trd" => &[("pX1", &["x1"]), ("pX2", &["x2"]), ("pY1", &["y1"]), ("pY2", &["y2"]), ("pZ", &["z"])],
+        "Trap" => &[
+            ("pDz", &["z"]),
+            ("pTheta", &["theta"]),
+            ("pDPhi", &["phi"]),
+            ("pDy1", &["y1"]),
+            ("pDx1", &["x1"]),
+            ("pDx2", &["x2"]),
+            ("pAlp1", &["alpha1"]),
+            ("pDy2", &["y2"]),
+            ("pDx3", &["x3"]),
+            ("pDx4", &["x4"]),
+            ("pAlp2", &["alpha2"]),
+        ],
+        "Sphere" => &[
+            ("pRmin", &["rmin"]),
+            ("pRmax", &["rmax"]),
+            ("pSPhi", &["startphi"]),
+            ("pDPhi", &["deltaphi"]),
+            ("pSTheta", &["starttheta"]),
+            ("pDTheta", &["deltatheta"]),
+        ],
+        "Orb" => &[("pRMax", &["r"])],
+        "Torus" => &[("pRmin", &["rmin"]), ("pRmax", &["rmax"]), ("pRtor", &["rtor"]), ("pSPhi", &["startphi"]), ("pDPhi", &["deltaphi"])],
+        "EllipticalTube" => &[("pDx", &["dx"]), ("pDy", &["dy"]), ("pDz", &["dz"])],
+        "Ellipsoid" => &[
+            ("pxSemiAxis", &["ax"]),
+            ("pySemiAxis", &["by"]),
+            ("pzSemiAxis", &["cz"]),
+            ("pzBottomCut", &["zcut1"]),
+            ("pzTopCut", &["zcut2"]),
+        ],
+        "EllipticalCone" => &[("pxSemiAxis", &["dx"]), ("pySemiAxis", &["dy"]), ("zMax", &["zmax"]), ("pzTopCut", &["zcut"])],
+        "Paraboloid" => &[("pDz", &["dz"]), ("pR1", &["rlo"]), ("pR2", &["rhi"])],
+        "Hype" => &[
+            ("innerRadius", &["rmin"]),
+            ("outerRadius", &["rmax"]),
+            ("innerStereo", &["inst"]),
+            ("outerStereo", &["outst"]),
+            ("lenZ", &["z"]),
+        ],
+        "TwistedBox" => &[("twistedAngle", &["PhiTwist"]), ("pDx", &["x"]), ("pDy", &["y"]), ("pDz", &["z"])],
+        "TwistedTrd" => &[
+            ("twistedAngle", &["PhiTwist"]),
+            ("pDx1", &["x1"]),
+            ("pDx2", &["x2"]),
+            ("pDy1", &["y1"]),
+            ("pDy2", &["y2"]),
+            ("pDz", &["z"]),
+        ],
+        "TwistedTrap" => &[
+            ("twistedAngle", &["PhiTwist"]),
+            ("pDz", &["z"]),
+            ("pTheta", &["Theta"]),
+            ("pDPhi", &["Phi"]),
+            ("pDy1", &["y1"]),
+            ("pDx1", &["x1"]),
+            ("pDx2", &["x2"]),
+            ("pDy2", &["y2"]),
+            ("pDx3", &["x3"]),
+            ("pDx4", &["x4"]),
+            ("pAlp", &["Alph"]),
+        ],
+        "Polycone" => &[("pSPhi", &["startphi"]), ("pDPhi", &["deltaphi"]), ("pZpl", &["z"]), ("pRMin", &["rmin"]), ("pRMax", &["rmax"])],
+        "Polyhedra" => &[
+            ("pSPhi", &["startphi"]),
+            ("pDPhi", &["deltaphi"]),
+            ("numSide", &["numsides"]),
+            ("zPlane", &["z"]),
+            ("rInner", &["rmin"]),
+            ("rOuter", &["rmax"]),
+        ],
+        "GenericPolycone" => &[("pSPhi", &["startphi"]), ("pDPhi", &["deltaphi"]), ("pR", &["r"]), ("pZ", &["z"])],
+        "GenericPolyhedra" => &[("pSPhi", &["startphi"]), ("pDPhi", &["deltaphi"]), ("numSide", &["numsides"]), ("pR", &["r"]), ("pZ", &["z"])],
+        "ExtrudedSolid" => &[("pPolygon", &["polygon"]), ("pZslices", &["sections"])],
+        "Tet" => &[("anchor", &["vertex1"]), ("p2", &["vertex2"]), ("p3", &["vertex3"]), ("p4", &["vertex4"])],
+        "ScaledSolid" => &[("scale", &["scale"])],
+        _ => &[],
+    }
+}
+
+impl Solid {
+    /// Evaluated parameters (lengths in mm, angles in rad), in a fixed
+    /// order per solid type, named by GDML attribute.
+    pub fn parameters(&self, reg: &crate::registry::Registry) -> crate::error::Result<Vec<(String, ParamValue)>> {
+        solid_parameters(reg, self)
+    }
+
+    /// One evaluated parameter with units applied (pyg4ometry
+    /// `evaluateParameterWithUnits`). Accepts pyg4ometry names (`pRMin`,
+    /// `pDz`, ...) or GDML attribute names (`rmin`, `z`, ...), and
+    /// `nslice`, `nstack`, `numZPlanes`. As in pyg4ometry, the `TwistedTrd`
+    /// lengths are half lengths. Cut normals of `CutTubs` are unit free
+    /// (pyg4ometry scales them by the length unit).
+    pub fn parameter(&self, reg: &crate::registry::Registry, name: &str) -> crate::error::Result<ParamValue> {
+        match name {
+            "nslice" => return Ok(ParamValue::Num(self.nslice.unwrap_or(16) as f64)),
+            "nstack" => return Ok(ParamValue::Num(self.nstack.unwrap_or(16) as f64)),
+            "numZPlanes" => {
+                if let SolidKind::Polycone { zplanes, .. } | SolidKind::Polyhedra { zplanes, .. } = &self.kind {
+                    return Ok(ParamValue::Num(zplanes.len() as f64));
+                }
+            }
+            _ => {}
+        }
+        let params = self.parameters(reg)?;
+        let find = |n: &str| params.iter().find(|p| p.0 == n).map(|p| p.1.clone());
+        // composite solids: transformation [[rotation], [position]]
+        match (&self.kind, name) {
+            (SolidKind::Boolean { .. }, "tra2") => {
+                if let (Some(r), Some(p)) = (find("rotation"), find("position")) {
+                    return Ok(ParamValue::List(vec![r, p]));
+                }
+            }
+            (SolidKind::Boolean { .. }, "tra1") => {
+                if let (Some(r), Some(p)) = (find("first rotation"), find("first position")) {
+                    return Ok(ParamValue::List(vec![r, p]));
+                }
+            }
+            (SolidKind::MultiUnion { nodes }, "transformations") => {
+                let t = (0..nodes.len())
+                    .map(|i| Ok(ParamValue::List(vec![find(&format!("node {i} rotation")).unwrap(), find(&format!("node {i} position")).unwrap()])))
+                    .collect::<crate::error::Result<Vec<_>>>()?;
+                return Ok(ParamValue::List(t));
+            }
+            (SolidKind::Scaled { .. }, "pX" | "pY" | "pZ") => {
+                let v = find("scale").unwrap().to_vec();
+                return Ok(ParamValue::Num(v[["pX", "pY", "pZ"].iter().position(|x| *x == name).unwrap()]));
+            }
+            _ => {}
+        }
+        if let Some((_, attrs)) = pyg4_parameter_names(self.type_name()).iter().find(|p| p.0 == name) {
+            let mut vals: Vec<ParamValue> = attrs.iter().filter_map(|a| find(a)).collect();
+            // pyg4ometry's TwistedTrd keeps half lengths (GDML: full)
+            if matches!(self.kind, SolidKind::TwistedTrd { .. }) && name != "twistedAngle" {
+                vals = vals.into_iter().map(|v| ParamValue::Num(v.as_f64().unwrap_or(f64::NAN) / 2.0)).collect();
+            }
+            if vals.len() == attrs.len() {
+                return Ok(if vals.len() == 1 { vals.into_iter().next().unwrap() } else { ParamValue::List(vals) });
+            }
+        }
+        find(name).ok_or_else(|| crate::error::Error::Invalid(format!("{} `{}` has no parameter `{name}`", self.type_name(), self.name)))
+    }
+
+    /// Scalar parameter (see [`Solid::parameter`]).
+    pub fn parameter_f64(&self, reg: &crate::registry::Registry, name: &str) -> crate::error::Result<f64> {
+        self.parameter(reg, name)?
+            .as_f64()
+            .ok_or_else(|| crate::error::Error::Invalid(format!("parameter `{name}` of `{}` is not a number", self.name)))
+    }
+
+    /// One-line description with evaluated parameters, e.g.
+    /// `Box : name=bs x=10.0 y=10.0 z=10.0` (pyg4ometry `repr`).
+    pub fn describe(&self, reg: &crate::registry::Registry) -> String {
+        let mut s = format!("{} : name={}", self.type_name(), self.name);
+        if let Ok(ps) = self.parameters(reg) {
+            for (n, v) in ps {
+                match v {
+                    ParamValue::Num(x) => s += &format!(" {n}={x:?}"),
+                    l => s += &format!(" {n}={l}"),
+                }
+            }
+        }
+        s
+    }
+}
+
+/// Tolerance of the "sweep angle not above 2π" checks (pyg4ometry
+/// `config.twoPiComparisonTolerance`).
+pub const TWO_PI_COMPARISON_TOLERANCE: f64 = 1e-7;
+
+impl Solid {
+    /// Parameter validity checks done by pyg4ometry when constructing a
+    /// solid: `rmin <= rmax`, `deltaphi <= 2π`, sphere `deltatheta <= π`,
+    /// twist angles `<= π`, generic polycones/polyhedra with at least three
+    /// (r, z) points.
+    pub fn check_parameters(&self, reg: &crate::registry::Registry) -> crate::error::Result<()> {
+        use crate::error::Error;
+        let p = |n: &str| self.parameter_f64(reg, n);
+        let bad = |msg: String| Err(Error::Invalid(format!("{} `{}`: {msg}", self.type_name(), self.name)));
+        let two_pi = |n: &str| -> crate::error::Result<()> {
+            let v = p(n)?;
+            if v - 2.0 * std::f64::consts::PI > TWO_PI_COMPARISON_TOLERANCE {
+                return bad(format!("{n} is strictly greater than 2 x pi"));
+            }
+            Ok(())
+        };
+        match &self.kind {
+            SolidKind::Tubs { .. } | SolidKind::CutTubs { .. } | SolidKind::Torus { .. } => two_pi("deltaphi")?,
+            SolidKind::Polycone { .. } | SolidKind::Polyhedra { .. } => two_pi("deltaphi")?,
+            SolidKind::Cons { .. } => {
+                if p("rmin1")? > p("rmax1")? {
+                    return bad("inner radius must be less than outer radius (rmin1 > rmax1)".into());
+                }
+                if p("rmin2")? > p("rmax2")? {
+                    return bad("inner radius must be less than outer radius (rmin2 > rmax2)".into());
+                }
+                two_pi("deltaphi")?;
+            }
+            SolidKind::Sphere { .. } => {
+                if p("rmin")? > p("rmax")? {
+                    return bad("inner radius must be less than outer radius".into());
+                }
+                if p("deltatheta")? > std::f64::consts::PI {
+                    return bad("deltatheta must be less than pi".into());
+                }
+                two_pi("deltaphi")?;
+            }
+            SolidKind::Hype { .. } => {
+                if p("rmin")? > p("rmax")? {
+                    return bad("inner radius must be less than outer radius".into());
+                }
+            }
+            SolidKind::TwistedBox { .. } | SolidKind::TwistedTrd { .. } | SolidKind::TwistedTrap { .. } => {
+                if p("PhiTwist")? > std::f64::consts::PI {
+                    return bad("twisted angle must be less than pi".into());
+                }
+            }
+            SolidKind::GenericPolycone { rz, .. } | SolidKind::GenericPolyhedra { rz, .. } => {
+                if rz.len() < 3 {
+                    return bad("needs at least 3 (r, z) points".into());
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}

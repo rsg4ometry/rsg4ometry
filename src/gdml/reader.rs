@@ -179,7 +179,9 @@ impl Reader {
                     let values = n.attribute("values").unwrap_or("").split_whitespace().map(Expr::from).collect();
                     Define::Matrix { coldim, values }
                 }
-                other => return Err(Error::Unsupported(format!("define <{other}>"))),
+                // as pyg4ometry (which logs a warning) and Geant4, unknown
+                // define elements are ignored
+                _ => continue,
             };
             match self.reg.defines.get(&name) {
                 // Geant4 tolerates identical redefinitions
@@ -254,6 +256,13 @@ impl Reader {
                     } else if comps.is_empty() && d.is_none() {
                         MaterialKind::Nist
                     } else {
+                        // NIST materials used as components (`G4_Cu` in a
+                        // mixture) are implicit, like those of volumes
+                        for c in &comps {
+                            if !self.reg.elements.contains_key(&c.reference) {
+                                self.reg.ensure_nist_material(&c.reference);
+                            }
+                        }
                         MaterialKind::Mixture(comps)
                     };
                     self.reg.add_material(Material {

@@ -5,7 +5,7 @@
 use crate::math::{Affine, Vec3};
 
 /// Tolerance for point/plane classification (mm).
-pub const EPSILON: f64 = 1e-5;
+pub const EPSILON: f64 = 1e-7;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plane {

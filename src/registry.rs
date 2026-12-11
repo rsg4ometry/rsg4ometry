@@ -6,7 +6,7 @@ use crate::define::{Define, Placement, VecRef, Vector};
 use crate::error::{Error, Result};
 use crate::expr::{self, Context, Expr};
 use crate::material::{Element, ElementKind, Isotope, Material, MaterialKind};
-use crate::math::{v3, Affine, Vec3};
+use crate::math::{v3, Affine, Mat3, Vec3};
 use crate::solid::Solid;
 use crate::surface::{BorderSurface, OpticalSurface, SkinSurface};
 use crate::units;
@@ -188,6 +188,65 @@ impl Registry {
     }
 
     /// Add a daughter placement to a logical volume or assembly.
+    /// Define a NIST element explicitly (pyg4ometry
+    /// `nist_element_2geant4Element`): an element from its isotopes
+    /// `<name>_<N>`, or, with a single isotope, a simple element whose
+    /// molar mass is (as in pyg4ometry) its nucleon number. Already
+    /// defined isotopes and elements are reused. Returns the element name.
+    pub fn add_nist_element(&mut self, name: &str) -> Result<String> {
+        let Some(crate::nist::NistEntry::Element(e)) = crate::nist::lookup(name) else {
+            return Err(Error::Invalid(format!("`{name}` is not a NIST element")));
+        };
+        if self.elements.contains_key(&e.name) {
+            return Ok(e.name.clone());
+        }
+        let symbol = e.name.trim_start_matches("G4_");
+        let el = if e.isotopes.len() > 1 {
+            let mut isos = Vec::new();
+            for (n, molar, frac) in &e.isotopes {
+                let iname = format!("{}_{n}", e.name);
+                if !self.isotopes.contains_key(&iname) {
+                    self.add_isotope(Isotope::new(&iname, e.z as i32, *n as i32, *molar))?;
+                }
+                isos.push((iname, Expr::from(*frac)));
+            }
+            Element::from_isotopes(&e.name, symbol, isos)
+        } else {
+            Element::simple(&e.name, symbol, e.z as i32, e.isotopes.first().map(|i| i.0 as f64).unwrap_or(0.0))
+        };
+        self.add_element(el)?;
+        Ok(e.name.clone())
+    }
+
+    /// Define a NIST material explicitly (pyg4ometry
+    /// `nist_material_2geant4Material`): a compound of NIST elements by
+    /// mass fraction, or for an element `Material_<name>`, made of that
+    /// element only. Returns the material name.
+    pub fn add_nist_material(&mut self, name: &str) -> Result<String> {
+        let (mname, density, state, comps) = match crate::nist::lookup(name) {
+            Some(crate::nist::NistEntry::Material(m)) => {
+                let mut comps = Vec::new();
+                for (z, _, frac) in &m.elements {
+                    let el = crate::nist::element_with_z(*z).ok_or_else(|| Error::Invalid(format!("no NIST element Z={z}")))?;
+                    comps.push((self.add_nist_element(&el.name)?, *frac));
+                }
+                (m.name.clone(), m.density, m.state.clone(), comps)
+            }
+            Some(crate::nist::NistEntry::Element(e)) => {
+                let el = self.add_nist_element(&e.name)?;
+                (format!("Material_{}", e.name), e.density, e.state.clone(), vec![(el, 1.0)])
+            }
+            None => return Err(Error::Invalid(format!("`{name}` is not a NIST material"))),
+        };
+        if !self.materials.contains_key(&mname) {
+            let c: Vec<(&str, f64)> = comps.iter().map(|(n, f)| (n.as_str(), *f)).collect();
+            let mut mat = Material::mass_fractions(&mname, density, &c);
+            mat.state = Some(state);
+            self.add_material(mat)?;
+        }
+        Ok(mname)
+    }
+
     pub fn add_daughter(&mut self, mother: &str, pv: PhysicalVolume) -> Result<()> {
         if let Some(lv) = self.logical_volumes.get_mut(mother) {
             lv.daughters.push(pv);
@@ -260,6 +319,74 @@ impl Registry {
     /// Evaluate an expression in the context of this registry.
     pub fn eval(&self, e: &Expr) -> Result<f64> {
         expr::eval_str(&e.0, &EvalCtx { reg: self, depth: 0 })
+    }
+    /// pyg4ometry `gdml.upgradeToStringExpression` for a string: the
+    /// expression itself if it can be evaluated with this registry's
+    /// defines, an error otherwise. (Numbers become
+    /// [`expr::format_fixed`] strings.)
+    pub fn upgrade_to_string_expression(&self, s: &str) -> Result<String> {
+        self.eval_str(s)?;
+        Ok(s.to_string())
+    }
+    /// Expression for element `idx` (0-based, as in pyg4ometry) of matrix
+    /// define `name`: `name[i+1,j+1]` (GDML is 1-based).
+    pub fn matrix_element(&self, name: &str, idx: &[usize]) -> Result<Expr> {
+        match self.defines.get(name) {
+            Some(Define::Matrix { coldim, values }) => {
+                let flat = match idx {
+                    [i] => *i,
+                    [i, j] => i * coldim + j,
+                    _ => return Err(Error::Invalid(format!("matrix `{name}`: index must have 1 or 2 values"))),
+                };
+                if flat >= values.len() || (idx.len() == 2 && idx[1] >= *coldim) {
+                    return Err(Error::Invalid(format!("matrix `{name}`: index {idx:?} out of range")));
+                }
+                let i: Vec<String> = idx.iter().map(|i| (i + 1).to_string()).collect();
+                Ok(Expr(format!("{name}[{}]", i.join(","))))
+            }
+            _ => Err(Error::undefined("matrix", name)),
+        }
+    }
+    /// Rename define `old` to `new` (pyg4ometry `Define.setName`),
+    /// updating the expressions and references that use it (in defines,
+    /// solids and physical volumes).
+    pub fn rename_define(&mut self, old: &str, new: &str) -> Result<()> {
+        if old == new {
+            return Ok(());
+        }
+        if self.defines.contains_key(new) {
+            return Err(Error::Duplicate { kind: "define", name: new.into() });
+        }
+        let i = self.defines.get_index_of(old).ok_or_else(|| Error::undefined("define", old))?;
+        let (_, d) = self.defines.shift_remove_index(i).unwrap();
+        self.defines.shift_insert(i, new.to_string(), d);
+        let mut rn = Renames::default();
+        rn.defines.insert(old.to_string(), new.to_string());
+        for d in self.defines.values_mut() {
+            for e in d.exprs_mut() {
+                rn.expr(e);
+            }
+        }
+        for s in self.solids.values_mut() {
+            for e in s.exprs_mut() {
+                rn.expr(e);
+            }
+            for r in s.vec_refs_mut() {
+                rn.vecref(r);
+            }
+            for r in s.vertex_refs_mut() {
+                *r = rn.get(&rn.defines, r);
+            }
+        }
+        for pv in self.logical_volumes.values_mut().flat_map(|l| l.daughters.iter_mut()).chain(self.assemblies.values_mut().flat_map(|a| a.daughters.iter_mut())) {
+            for e in pv.exprs_mut() {
+                rn.expr(e);
+            }
+            for r in pv.vec_refs_mut() {
+                rn.vecref(r);
+            }
+        }
+        Ok(())
     }
     /// Evaluate an expression string.
     pub fn eval_str(&self, s: &str) -> Result<f64> {
@@ -465,6 +592,81 @@ impl Registry {
     }
 
     // ------------------------------------------------------------ merging
+
+    /// Assembly `assembly_<lv>` holding copies of the daughters of logical
+    /// volume `lv`, i.e. the volume without its own solid and material
+    /// (pyg4ometry `LogicalVolume.assemblyVolume`). Returns its name.
+    pub fn assembly_from_logical_volume(&mut self, lv: &str) -> Result<String> {
+        let daughters = self.logical_volume(lv)?.daughters.clone();
+        let name = format!("assembly_{lv}");
+        let mut a = AssemblyVolume::new(&name);
+        a.daughters = daughters;
+        self.add_assembly(a)?;
+        Ok(name)
+    }
+
+    /// Replace each placement of an assembly in logical volume `lv` by
+    /// placements of the assembly's contents (nested assemblies are
+    /// flattened too), named `<assembly pv>_<daughter pv>` and positioned in
+    /// `lv`'s frame. Reflections are kept as a scale of (1, 1, -1).
+    /// Assemblies themselves stay in the registry.
+    pub fn collapse_assemblies(&mut self, lv: &str) -> Result<()> {
+        fn flatten(reg: &Registry, prefix: &str, t: &Affine, assembly: &str, out: &mut Vec<PhysicalVolume>) -> Result<()> {
+            for d in &reg.assembly(assembly)?.daughters {
+                let Some(p) = d.placement() else {
+                    return Err(Error::Invalid(format!("assembly `{assembly}`: only plain placements can be collapsed")));
+                };
+                let tt = t.compose(&reg.placement_transform(p)?);
+                let name = format!("{prefix}_{}", d.name);
+                if reg.assemblies.contains_key(&d.volume) {
+                    flatten(reg, &name, &tt, &d.volume, out)?;
+                    continue;
+                }
+                let (m, scale) = if tt.m.det() < 0.0 { (tt.m * Mat3::scale(v3(1.0, 1.0, -1.0)), Some(v3(1.0, 1.0, -1.0))) } else { (tt.m, None) };
+                let r = m.to_gdml_rotation();
+                let placement = Placement {
+                    position: Some(VecRef::Inline { name: Some(format!("{name}_pos")), v: Vector::new(tt.t.x, tt.t.y, tt.t.z, "mm") }),
+                    rotation: Some(VecRef::Inline { name: Some(format!("{name}_rot")), v: Vector::new(r.x, r.y, r.z, "rad") }),
+                    scale: scale.map(|s| VecRef::Inline { name: Some(format!("{name}_sca")), v: Vector::new(s.x, s.y, s.z, "") }),
+                };
+                out.push(PhysicalVolume::new(&name, &d.volume, placement).with_copy_number(d.copy_number()));
+            }
+            Ok(())
+        }
+        let daughters = self.logical_volume(lv)?.daughters.clone();
+        let mut out = Vec::new();
+        for d in daughters {
+            match d.placement() {
+                Some(p) if self.assemblies.contains_key(&d.volume) => {
+                    let t = self.placement_transform(p)?;
+                    flatten(self, &d.name, &t, &d.volume, &mut out)?;
+                }
+                _ => out.push(d),
+            }
+        }
+        self.logical_volume_mut(lv)?.daughters = out;
+        Ok(())
+    }
+
+    /// [`Registry::add_volume_recursive`], optionally collapsing
+    /// assemblies into the logical volumes placing them (pyg4ometry
+    /// `addVolumeRecursive(volume, collapseAssemblies=True)`); the
+    /// collapsed assemblies are not copied. `name` must then be a logical
+    /// volume.
+    pub fn add_volume_recursive_with(&mut self, other: &Registry, name: &str, collapse_assemblies: bool) -> Result<String> {
+        if !collapse_assemblies {
+            return self.add_volume_recursive(other, name);
+        }
+        if other.assemblies.contains_key(name) {
+            return Err(Error::Invalid(format!("cannot collapse assemblies when the top volume `{name}` is an assembly")));
+        }
+        let mut src = other.clone();
+        let lvs: Vec<String> = src.collect_dependencies(name)?.volumes.iter().filter(|v| src.logical_volumes.contains_key(*v)).cloned().collect();
+        for lv in &lvs {
+            src.collapse_assemblies(lv)?;
+        }
+        self.add_volume_recursive(&src, name)
+    }
 
     /// Copy volume `name` of `other` (and everything it depends on) into
     /// this registry, renaming any object whose name is already taken by a

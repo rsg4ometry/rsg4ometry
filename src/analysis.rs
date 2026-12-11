@@ -688,6 +688,45 @@ pub fn extent(reg: &Registry, lv: &str, recursive: bool) -> Result<(Vec3, Vec3)>
     bb.ok_or_else(|| Error::Invalid(format!("logical volume `{lv}` has an empty mesh")))
 }
 
+/// Bounding box (mm) of everything placed under logical volume `lv`
+/// (pyg4ometry `LogicalVolume.extent(includeBoundingSolid)`): all
+/// daughters recursively, plus `lv`'s own solid when
+/// `include_bounding_solid`. `None` if there is nothing to measure.
+pub fn lv_extent(reg: &Registry, lv: &str, include_bounding_solid: bool) -> Result<Option<(Vec3, Vec3)>> {
+    let m = Mesher::new(reg);
+    let placed = flatten(reg, lv, None)?;
+    let mut bb: Option<(Vec3, Vec3)> = None;
+    for p in placed.into_iter().skip(if include_bounding_solid { 0 } else { 1 }) {
+        if let Some((lo, hi)) = p.mesh(&m)?.bounding_box() {
+            bb = Some(match bb {
+                None => (lo, hi),
+                Some((a, b)) => (a.min(lo), b.max(hi)),
+            });
+        }
+    }
+    Ok(bb)
+}
+
+/// Axis aligned extent of a placed daughter in its mother's frame
+/// (pyg4ometry `PhysicalVolume.extent`): the eight corners of its
+/// logical volume's extent (including its solid), placed. `None` for
+/// non-placement daughters and empty volumes.
+pub fn pv_extent(reg: &Registry, pv: &crate::volume::PhysicalVolume) -> Result<Option<(Vec3, Vec3)>> {
+    let Some(p) = pv.placement() else { return Ok(None) };
+    let Some((lo, hi)) = lv_extent(reg, &pv.volume, true)? else { return Ok(None) };
+    let t = reg.placement_transform(p)?;
+    let mut bb: Option<(Vec3, Vec3)> = None;
+    for i in 0..8 {
+        let c = Vec3::new(if i & 1 == 0 { lo.x } else { hi.x }, if i & 2 == 0 { lo.y } else { hi.y }, if i & 4 == 0 { lo.z } else { hi.z });
+        let q = t.apply(c);
+        bb = Some(match bb {
+            None => (q, q),
+            Some((a, b)) => (a.min(q), b.max(q)),
+        });
+    }
+    Ok(bb)
+}
+
 /// Volume (mm3) of a solid computed from its mesh.
 pub fn solid_volume(reg: &Registry, solid: &str, opts: MeshOptions) -> Result<f64> {
     Ok(Mesher::with_options(reg, opts).solid(solid)?.volume())

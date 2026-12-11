@@ -24,6 +24,45 @@ impl Vector {
     }
 }
 
+impl std::ops::Add<&Vector> for &Vector {
+    type Output = Vector;
+    fn add(self, o: &Vector) -> Vector {
+        Vector { x: &self.x + &o.x, y: &self.y + &o.y, z: &self.z + &o.z, unit: self.unit.clone() }
+    }
+}
+impl std::ops::Sub<&Vector> for &Vector {
+    type Output = Vector;
+    fn sub(self, o: &Vector) -> Vector {
+        Vector { x: &self.x - &o.x, y: &self.y - &o.y, z: &self.z - &o.z, unit: self.unit.clone() }
+    }
+}
+impl<T: Into<Expr>> std::ops::Mul<T> for &Vector {
+    type Output = Vector;
+    fn mul(self, f: T) -> Vector {
+        let f = f.into();
+        Vector { x: &self.x * &f, y: &self.y * &f, z: &self.z * &f, unit: self.unit.clone() }
+    }
+}
+impl std::ops::Mul<&Vector> for f64 {
+    type Output = Vector;
+    fn mul(self, v: &Vector) -> Vector {
+        v * self
+    }
+}
+impl std::ops::Mul<&Vector> for &Expr {
+    type Output = Vector;
+    fn mul(self, v: &Vector) -> Vector {
+        v * self
+    }
+}
+impl<T: Into<Expr>> std::ops::Div<T> for &Vector {
+    type Output = Vector;
+    fn div(self, f: T) -> Vector {
+        let f = f.into();
+        Vector { x: &self.x / &f, y: &self.y / &f, z: &self.z / &f, unit: self.unit.clone() }
+    }
+}
+
 /// A named define.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Define {

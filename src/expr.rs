@@ -73,6 +73,104 @@ impl From<&String> for Expr {
     }
 }
 
+// ---------- building expressions (pyg4ometry's `gdml.Defines` operators) ----------
+
+impl Expr {
+    /// The expression parenthesised, as an operand.
+    fn operand(&self) -> String {
+        let s = self.0.trim();
+        let simple = !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.') && !s.starts_with('-');
+        if simple { s.to_string() } else { format!("({s})") }
+    }
+    /// `name(self)`.
+    pub fn apply(&self, func: &str) -> Expr {
+        Expr(format!("{func}({})", self.0))
+    }
+    /// `pow(self, e)`.
+    pub fn pow(&self, e: impl Into<Expr>) -> Expr {
+        Expr(format!("pow({},{})", self.0, e.into().0))
+    }
+}
+
+macro_rules! binop {
+    ($tr:ident, $f:ident, $op:literal) => {
+        impl<T: Into<Expr>> std::ops::$tr<T> for Expr {
+            type Output = Expr;
+            fn $f(self, o: T) -> Expr {
+                Expr(format!(concat!("{}", $op, "{}"), self.operand(), o.into().operand()))
+            }
+        }
+        impl<T: Into<Expr>> std::ops::$tr<T> for &Expr {
+            type Output = Expr;
+            fn $f(self, o: T) -> Expr {
+                std::ops::$tr::$f(self.clone(), o)
+            }
+        }
+        impl std::ops::$tr<Expr> for f64 {
+            type Output = Expr;
+            fn $f(self, o: Expr) -> Expr {
+                std::ops::$tr::$f(Expr::from(self), o)
+            }
+        }
+        impl std::ops::$tr<&Expr> for f64 {
+            type Output = Expr;
+            fn $f(self, o: &Expr) -> Expr {
+                std::ops::$tr::$f(Expr::from(self), o.clone())
+            }
+        }
+    };
+}
+binop!(Add, add, "+");
+binop!(Sub, sub, "-");
+binop!(Mul, mul, "*");
+binop!(Div, div, "/");
+
+impl std::ops::Neg for Expr {
+    type Output = Expr;
+    fn neg(self) -> Expr {
+        Expr(format!("-{}", self.operand()))
+    }
+}
+impl std::ops::Neg for &Expr {
+    type Output = Expr;
+    fn neg(self) -> Expr {
+        -self.clone()
+    }
+}
+impl From<&Expr> for Expr {
+    fn from(v: &Expr) -> Self {
+        v.clone()
+    }
+}
+
+/// Functions building expressions (pyg4ometry `gdml.sin`, `gdml.min`, ...).
+pub mod func {
+    use super::Expr;
+    macro_rules! f1 {
+        ($($n:ident),*) => {$(
+            pub fn $n(x: impl Into<Expr>) -> Expr {
+                x.into().apply(stringify!($n))
+            }
+        )*};
+    }
+    f1!(sin, cos, tan, exp, log, log10, sqrt, asin, acos, atan, abs);
+    pub fn pow(x: impl Into<Expr>, e: impl Into<Expr>) -> Expr {
+        x.into().pow(e)
+    }
+    pub fn min(a: impl Into<Expr>, b: impl Into<Expr>) -> Expr {
+        Expr(format!("min({},{})", a.into().0, b.into().0))
+    }
+    pub fn max(a: impl Into<Expr>, b: impl Into<Expr>) -> Expr {
+        Expr(format!("max({},{})", a.into().0, b.into().0))
+    }
+}
+
+/// A number as pyg4ometry writes it into an expression string
+/// (`upgradeToStringExpression`): 15 decimal places.
+pub fn format_fixed(v: f64) -> String {
+    format!("{v:.15}")
+}
+
 /// Shortest round-trip representation of a float.
 pub fn format_f64(v: f64) -> String {
     if v == v.trunc() && v.abs() < 1e15 {

@@ -118,3 +118,123 @@ fn inch_units() {
     assert!((hi.z - 0.508).abs() < 1e-9, "{hi:?}");
     assert!((lo.x - 2.286).abs() < 1e-9, "{lo:?}");
 }
+
+// ------------------------------------------------------------------ tests/pyoce/test_pyoce.py
+
+mod pyoce {
+    use rsg4ometry::analysis::scene_meshes;
+    use rsg4ometry::mesh::Mesher;
+    use rsg4ometry::step::{self, StepOptions, TessOptions};
+    use rsg4ometry::Registry;
+
+    fn data(file: &str) -> Option<std::path::PathBuf> {
+        let base = std::env::var("RSG4OMETRY_TESTDATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata"));
+        let p = base.join("data/step").join(file);
+        p.exists().then_some(p)
+    }
+
+    /// Read a STEP file and convert it to Geant4: a world volume holding
+    /// closed meshes, without warnings (pyg4ometry's `commonCode`).
+    fn common(file: &str, opts: &StepOptions) -> Option<Registry> {
+        let p = data(file)?;
+        let c = step::read_file(&p, opts).unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert!(c.warnings.is_empty(), "{file}: {:?}", c.warnings);
+        let world = c.model.world_volume().unwrap();
+        let ms = scene_meshes(&c.model, world, None, true, Default::default()).unwrap();
+        assert!(!ms.is_empty(), "{file}: no bodies");
+        for m in &ms {
+            assert!(m.mesh.is_closed() && m.mesh.volume() > 0.0, "{file}: {} is not a closed outward mesh", m.name);
+        }
+        Some(c.model)
+    }
+
+    macro_rules! files {
+        ($($name:ident: $file:literal;)*) => {$(
+            #[test]
+            fn $name() {
+                common($file, &StepOptions::default());
+            }
+        )*};
+    }
+
+    files! {
+        basic_solids_bodies_1: "1_BasicSolids_Bodies.step";
+        basic_solids_components_2: "2_BasicSolids_Components.step";
+        basic_solids_components_copied_3: "3_BasicSolids_Components_Copied.step";
+        basic_solids_components_many_bodies_4: "4_BasicSolids_Components_ManyBodies.step";
+        basic_solids_components_nested_components_5: "5_BasicSolids_Components_NestedComponents.step";
+        solid_from_sketch_6: "6_SolidFromSketch.step";
+        booleans_7: "7_Booleans.step";
+        rotation_test_8: "8_rotationTest.step";
+        ash_tray_9: "9_AshTray.step";
+        sector_bend_small_10: "10_SectorBendSmall.step";
+    }
+
+    const SECTOR_BEND: &str = "10_SectorBendSmall.step";
+
+    /// Materials by label: the bodies of the single product of
+    /// SectorBendSmall are `0:1:1:1:1` to `0:1:1:1:3`.
+    #[test]
+    fn material_11() {
+        let mut opts = StepOptions::default();
+        opts.materials.insert("0:1:1:1:1".into(), "G4_H".into());
+        opts.materials.insert("0:1:1:1:3".into(), "G4_He".into());
+        let Some(g) = common(SECTOR_BEND, &opts) else { return };
+        let mut mats: Vec<&str> = g.logical_volumes.values().filter(|lv| lv.daughters.is_empty()).map(|lv| lv.material.as_str()).collect();
+        mats.sort();
+        assert_eq!(mats, ["G4_Galactic", "G4_H", "G4_He"]);
+        assert!(g.materials.contains_key("G4_H") && g.materials.contains_key("G4_He"));
+    }
+
+    /// Skipping a body by label (or a product by name).
+    #[test]
+    fn skip_12() {
+        let Some(all) = common(SECTOR_BEND, &StepOptions::default()) else { return };
+        let bodies = |g: &Registry| g.logical_volumes.values().filter(|lv| lv.daughters.is_empty()).count();
+        let mut opts = StepOptions::default();
+        opts.skip.push("0:1:1:1:3".into());
+        let g = common(SECTOR_BEND, &opts).unwrap();
+        assert_eq!(bodies(&g), bodies(&all) - 1);
+        // the whole product
+        let mut opts = StepOptions::default();
+        opts.skip.push("0:1:1:1".into());
+        assert!(step::read_file(data(SECTOR_BEND).unwrap(), &opts).is_err(), "nothing left to convert");
+    }
+
+    /// A finer tessellation for one body only.
+    #[test]
+    fn mesh_13() {
+        let Some(coarse) = common(SECTOR_BEND, &StepOptions::default()) else { return };
+        let mut opts = StepOptions::default();
+        opts.meshing.insert("0:1:1:1:2".into(), TessOptions { chord_tolerance: 0.005, max_angle: 0.05 });
+        let fine = common(SECTOR_BEND, &opts).unwrap();
+        let triangles = |g: &Registry| -> Vec<usize> {
+            let mut v: Vec<(String, usize)> = g
+                .logical_volumes
+                .values()
+                .filter(|lv| lv.daughters.is_empty())
+                .map(|lv| (lv.name.clone(), rsg4ometry::mesh::Mesh::from_csg(&Mesher::new(g).solid(&lv.solid).unwrap()).triangles.len()))
+                .collect();
+            v.sort();
+            v.into_iter().map(|x| x.1).collect()
+        };
+        let (c, f) = (triangles(&coarse), triangles(&fine));
+        let changed: Vec<usize> = (0..c.len()).filter(|&i| c[i] != f[i]).collect();
+        assert_eq!(changed.len(), 1, "{c:?} {f:?}");
+        assert!(f[changed[0]] > c[changed[0]]);
+    }
+
+    /// `test_16_CurveAndSurface_Extraction`: every face of the bodies is
+    /// tessellated (meshes closed, as checked by `common`), and the bodies
+    /// of the file can be written back as STEP and read again.
+    #[test]
+    fn curve_and_surface_extraction_16() {
+        let Some(g) = common("1_BasicSolids_Bodies.step", &StepOptions::default()) else { return };
+        let text = step::write_string(&g, Default::default()).unwrap();
+        let back = step::read_str(&text, &StepOptions::default()).unwrap();
+        let n = |g: &Registry| scene_meshes(g, g.world_volume().unwrap(), None, true, Default::default()).unwrap().len();
+        assert_eq!(n(&back.model), n(&g));
+    }
+}

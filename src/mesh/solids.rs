@@ -17,7 +17,7 @@ use std::f64::consts::PI;
 type Loops = Vec<Vec<Vec3>>;
 
 /// Mesh resolution settings (pyg4ometry's `nslice` / `nstack`).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MeshOptions {
     /// Number of segments for a full 2π revolution.
     pub nslice: usize,
@@ -68,7 +68,8 @@ impl<'a> Mesher<'a> {
         let n = |e: &Expr| -> Result<f64> { reg.eval(e) };
         let ns = s.nslice.unwrap_or(self.opts.nslice).max(3);
         let nt = s.nstack.unwrap_or(self.opts.nstack).max(1);
-        let seg = |dphi: f64| -> usize { ((ns as f64) * dphi.abs() / (2.0 * PI)).ceil().max(1.0) as usize };
+        // `nslice` segments per full turn, on a fixed grid (see `phi_angles`)
+        let seg = |_dphi: f64| -> usize { ns };
 
         let loops: Loops = match &s.kind {
             SolidKind::Box { x, y, z } => {
@@ -78,7 +79,7 @@ impl<'a> Mesher<'a> {
             SolidKind::Tubs { rmin, rmax, z, startphi, deltaphi } => {
                 let (r0, r1, dz) = (l(rmin)?, l(rmax)?, l(z)? / 2.0);
                 let dphi = a(deltaphi)?;
-                revolve(&[[r0, -dz], [r1, -dz], [r1, dz], [r0, dz]], a(startphi)?, dphi, seg(dphi), 1.0)
+                revolve_grid(&[[r0, -dz], [r1, -dz], [r1, dz], [r0, dz]], a(startphi)?, dphi, seg(dphi), 1.0)
             }
             SolidKind::CutTubs { rmin, rmax, z, startphi, deltaphi, low_x, low_y, low_z, high_x, high_y, high_z } => {
                 let dphi = a(deltaphi)?;
@@ -96,7 +97,7 @@ impl<'a> Mesher<'a> {
             SolidKind::Cons { rmin1, rmax1, rmin2, rmax2, z, startphi, deltaphi } => {
                 let dz = l(z)? / 2.0;
                 let dphi = a(deltaphi)?;
-                revolve(
+                revolve_grid(
                     &[[l(rmin1)?, -dz], [l(rmax1)?, -dz], [l(rmax2)?, dz], [l(rmin2)?, dz]],
                     a(startphi)?,
                     dphi,
@@ -148,7 +149,7 @@ impl<'a> Mesher<'a> {
                     let t = t0 + (t1 - t0) * i as f64 / nth as f64;
                     prof.push([r0 * t.sin(), r0 * t.cos()]);
                 }
-                revolve(&prof, a(startphi)?, dphi, seg(dphi), 1.0)
+                revolve_grid(&prof, a(startphi)?, dphi, seg(dphi), 1.0)
             }
             SolidKind::Orb { r } => {
                 let r = l(r)?;
@@ -162,7 +163,11 @@ impl<'a> Mesher<'a> {
             }
             SolidKind::Torus { rmin, rmax, rtor, startphi, deltaphi } => {
                 let dphi = a(deltaphi)?;
-                torus(l(rmin)?, l(rmax)?, l(rtor)?, a(startphi)?, dphi, seg(dphi), ns)
+                // pyg4ometry's torus defaults: 50 phi slices, 10 stacks
+                // around the tube
+                let nphi = s.nslice.unwrap_or(self.opts.nslice.max(50)).max(3);
+                let ntube = s.nstack.unwrap_or(self.opts.nstack.max(10)).max(3);
+                torus(l(rmin)?, l(rmax)?, l(rtor)?, a(startphi)?, dphi, nphi, ntube)
             }
             SolidKind::EllipticalTube { dx, dy, dz } => {
                 let dz = l(dz)?;
@@ -324,12 +329,12 @@ impl<'a> Mesher<'a> {
             SolidKind::Polycone { startphi, deltaphi, zplanes } => {
                 let dphi = a(deltaphi)?;
                 let prof = zplane_profile(zplanes.iter().map(|z| Ok((l(&z.rmin)?, l(&z.rmax)?, l(&z.z)?))))?;
-                revolve(&prof, a(startphi)?, dphi, seg(dphi), 1.0)
+                revolve_grid(&prof, a(startphi)?, dphi, seg(dphi), 1.0)
             }
             SolidKind::GenericPolycone { startphi, deltaphi, rz } => {
                 let dphi = a(deltaphi)?;
                 let prof = rz.iter().map(|p| Ok([l(&p.r)?, l(&p.z)?])).collect::<Result<Vec<_>>>()?;
-                revolve(&prof, a(startphi)?, dphi, seg(dphi), 1.0)
+                revolve_grid(&prof, a(startphi)?, dphi, seg(dphi), 1.0)
             }
             SolidKind::Polyhedra { startphi, deltaphi, numsides, zplanes } => {
                 let dphi = a(deltaphi)?;
@@ -345,7 +350,8 @@ impl<'a> Mesher<'a> {
                 revolve(&prof, a(startphi)?, dphi, nside, 1.0)
             }
             SolidKind::Tet { vertices } => {
-                let p: Vec<Vec3> = vertices.iter().map(|v| reg.eval_vecref(&crate::VecRef::Ref(v.clone()))).collect::<Result<_>>()?;
+                // Geant4 scales the vertex positions by the solid's lunit
+                let p: Vec<Vec3> = vertices.iter().map(|v| Ok(reg.eval_vecref(&crate::VecRef::Ref(v.clone()))? * lu)).collect::<Result<_>>()?;
                 let mut loops = Vec::new();
                 for (i, j, k, o) in [(0, 1, 2, 3), (0, 1, 3, 2), (0, 2, 3, 1), (1, 2, 3, 0)] {
                     let nrm = (p[j] - p[i]).cross(p[k] - p[i]);
@@ -374,7 +380,7 @@ impl<'a> Mesher<'a> {
                 let mut loops = Vec::new();
                 for f in facets {
                     let mut v: Vec<Vec3> =
-                        f.vertices.iter().map(|n| reg.eval_vecref(&crate::VecRef::Ref(n.clone()))).collect::<Result<_>>()?;
+                        f.vertices.iter().map(|n| Ok(reg.eval_vecref(&crate::VecRef::Ref(n.clone()))? * lu)).collect::<Result<_>>()?;
                     if f.relative {
                         let v0 = v[0];
                         for p in v.iter_mut().skip(1) {
@@ -521,7 +527,50 @@ fn clean2d(p: &[[f64; 2]]) -> Vec<[f64; 2]> {
 
 /// Revolve a closed (r, z) profile around the z axis.
 /// `rscale` multiplies radii at the phi divisions (used for polyhedra).
+/// Angles at which a phi range is sliced: `n` slices per full turn on the
+/// fixed grid `k·2π/n`, plus the range's ends. (pyg4ometry instead slices
+/// the range itself in `n`; a fixed grid makes the sectors of a phi
+/// division tile the full solid exactly and puts vertices on the axes.)
+pub fn phi_angles(sphi: f64, dphi: f64, n: usize) -> Vec<f64> {
+    let n = n.max(3);
+    let step = 2.0 * PI / n as f64;
+    if dphi.abs() >= 2.0 * PI - 1e-9 {
+        return (0..=n).map(|k| k as f64 * step).collect();
+    }
+    let (a, b) = if dphi >= 0.0 { (sphi, sphi + dphi) } else { (sphi + dphi, sphi) };
+    let eps = 1e-3 * step;
+    let mut out = vec![a];
+    let mut k = (a / step).floor() as i64 + 1;
+    while (k as f64) * step < b - eps {
+        let t = k as f64 * step;
+        if t > a + eps {
+            out.push(t);
+        }
+        k += 1;
+    }
+    out.push(b);
+    if dphi < 0.0 {
+        out.reverse();
+    }
+    out
+}
+
+/// Surface of revolution of the (r, z) `profile` over `[sphi, sphi+dphi]`
+/// with `nseg` slices per full turn on the fixed grid of [`phi_angles`].
+pub fn revolve_grid(profile: &[[f64; 2]], sphi: f64, dphi: f64, nseg: usize, rscale: f64) -> Loops {
+    revolve_at(profile, &phi_angles(sphi, dphi, nseg), dphi.abs() >= 2.0 * PI - 1e-9, rscale)
+}
+
+/// Surface of revolution of the (r, z) `profile` over `[sphi, sphi+dphi]`
+/// cut in `nseg` equal slices (polyhedra sides).
 pub fn revolve(profile: &[[f64; 2]], sphi: f64, dphi: f64, nseg: usize, rscale: f64) -> Loops {
+    let dphi = dphi.clamp(-2.0 * PI, 2.0 * PI);
+    let nseg = nseg.max(1);
+    let angles: Vec<f64> = (0..=nseg).map(|k| sphi + dphi * k as f64 / nseg as f64).collect();
+    revolve_at(profile, &angles, dphi.abs() >= 2.0 * PI - 1e-9, rscale)
+}
+
+fn revolve_at(profile: &[[f64; 2]], angles: &[f64], full: bool, rscale: f64) -> Loops {
     let mut prof: Vec<[f64; 2]> = clean2d(profile).into_iter().map(|p| [p[0].max(0.0), p[1]]).collect();
     if prof.len() < 3 {
         return vec![];
@@ -529,10 +578,7 @@ pub fn revolve(profile: &[[f64; 2]], sphi: f64, dphi: f64, nseg: usize, rscale: 
     if signed_area(&prof) < 0.0 {
         prof.reverse();
     }
-    let full = dphi.abs() >= 2.0 * PI - 1e-9;
-    let dphi = dphi.min(2.0 * PI);
-    let nseg = nseg.max(1);
-    let angles: Vec<f64> = (0..=nseg).map(|k| sphi + dphi * k as f64 / nseg as f64).collect();
+    let nseg = angles.len() - 1;
     let pt = |q: [f64; 2], phi: f64| -> Vec3 {
         let r = q[0] * rscale;
         v3(r * phi.cos(), r * phi.sin(), q[1])
@@ -651,9 +697,10 @@ fn cut_tubs(rmin: f64, rmax: f64, dz: f64, sphi: f64, dphi: f64, nl: Vec3, nh: V
         let (x, y) = (r * phi.cos(), r * phi.sin());
         v3(x, y, if low { zl(x, y) } else { zh(x, y) })
     };
+    let angles = phi_angles(sphi, dphi, nseg);
     let mut out = Vec::new();
-    for k in 0..nseg {
-        let (a0, a1) = (sphi + dphi * k as f64 / nseg as f64, sphi + dphi * (k + 1) as f64 / nseg as f64);
+    for w in angles.windows(2) {
+        let (a0, a1) = (w[0], w[1]);
         let (o0l, o1l, o0h, o1h) = (p(rmax, a0, true), p(rmax, a1, true), p(rmax, a0, false), p(rmax, a1, false));
         let (i0l, i1l, i0h, i1h) = (p(rmin, a0, true), p(rmin, a1, true), p(rmin, a0, false), p(rmin, a1, false));
         out.push(vec![o0l, o1l, o1h]);
@@ -680,7 +727,9 @@ fn torus(rmin: f64, rmax: f64, rtor: f64, sphi: f64, dphi: f64, nphi: usize, nth
         let rho = rtor + r * th.cos();
         v3(rho * phi.cos(), rho * phi.sin(), r * th.sin())
     };
-    let ph = |k: usize| sphi + dphi * k as f64 / nphi as f64;
+    let angles = phi_angles(sphi, dphi, nphi);
+    let nphi = angles.len() - 1;
+    let ph = |k: usize| angles[k];
     let th = |j: usize| 2.0 * PI * j as f64 / nth as f64;
     let mut out = Vec::new();
     for k in 0..nphi {

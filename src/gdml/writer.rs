@@ -15,6 +15,32 @@ pub fn write_file(reg: &Registry, path: impl AsRef<Path>) -> Result<()> {
     Ok(())
 }
 
+/// Write a BDSIM input file (as pyg4ometry's `Writer.writeGmadTester`)
+/// that places the GDML file `gdml_file` (as referenced from the gmad
+/// file) in a beam line element long enough for the world volume of
+/// `reg`, for testing the geometry in BDSIM.
+pub fn write_gmad_tester(reg: &Registry, path: impl AsRef<Path>, gdml_file: &str) -> Result<()> {
+    std::fs::write(path, gmad_tester(reg, gdml_file)?)?;
+    Ok(())
+}
+
+/// Text of [`write_gmad_tester`].
+pub fn gmad_tester(reg: &Registry, gdml_file: &str) -> Result<String> {
+    let world = reg.world.clone().ok_or_else(|| crate::error::Error::Invalid("registry has no world volume".into()))?;
+    // element length (m): the world's extent along z, at least 1 mm
+    let length = match crate::analysis::lv_extent(reg, &world, true)? {
+        Some((lo, hi)) => ((hi.z - lo.z) / 1000.0).max(1e-3),
+        None => 1.0,
+    };
+    let mut s = String::new();
+    writeln!(s, "e1: element, geometry=\"gdml:{}\", l={length}*m;", gdml_file.replace('"', "")).unwrap();
+    writeln!(s, "l1: line = (e1);").unwrap();
+    writeln!(s, "use, period=l1;").unwrap();
+    writeln!(s, "sample, all;").unwrap();
+    writeln!(s, "beam, particle=\"e-\", energy=250.0*GeV;").unwrap();
+    Ok(s)
+}
+
 fn esc(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
     for c in s.chars() {
@@ -259,7 +285,7 @@ fn solid_el(s: &Solid, names: &mut Names) -> El {
             _ => unreachable!("simple solids handled above"),
         }
     }
-    let has_l = !matches!(s.kind, SolidKind::Boolean { .. } | SolidKind::MultiUnion { .. } | SolidKind::Scaled { .. } | SolidKind::Tet { .. } | SolidKind::Tessellated { .. });
+    let has_l = !matches!(s.kind, SolidKind::Boolean { .. } | SolidKind::MultiUnion { .. } | SolidKind::Scaled { .. });
     if has_l {
         e = e.a("lunit", &s.lunit);
         let has_a = matches!(

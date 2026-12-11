@@ -38,14 +38,60 @@ struct IfState {
     reading: bool,
 }
 
+/// A preprocessor value; integers (an expression of integer literals
+/// and integer defines with `+ - *`) are substituted without a decimal
+/// point, as in pyg4ometry (Python int vs float).
+#[derive(Clone, Copy, Debug)]
+struct DefValue {
+    value: f64,
+    int: bool,
+}
+
 struct Defines {
-    values: HashMap<String, Option<f64>>,
+    values: HashMap<String, Option<DefValue>>,
+}
+
+impl Defines {
+    fn eval(&self, text: &str) -> Result<DefValue> {
+        let value = expr::eval_str(&translate_functions(text), self)?;
+        let mut int = !text.contains(['.', '/', '(', '^']) && !text.contains("**");
+        // identifiers must be integer defines (a digit followed by e/E is
+        // an exponent: a float)
+        let mut chars = text.char_indices().peekable();
+        while let Some((i, c)) = chars.next() {
+            if c.is_ascii_alphabetic() || c == '_' {
+                let mut end = i + c.len_utf8();
+                while let Some(&(j, d)) = chars.peek() {
+                    if d.is_ascii_alphanumeric() || d == '_' {
+                        end = j + d.len_utf8();
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                let after_digit = text[..i].chars().last().is_some_and(|p| p.is_ascii_digit());
+                let name = &text[i..end];
+                if after_digit || !matches!(self.values.get(name), Some(Some(DefValue { int: true, .. }))) {
+                    int = false;
+                }
+            } else if c.is_ascii_digit() {
+                while let Some(&(_, d)) = chars.peek() {
+                    if d.is_ascii_digit() {
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(DefValue { value, int: int && value.fract() == 0.0 })
+    }
 }
 
 impl Context for Defines {
     fn lookup(&self, name: &str) -> Result<f64> {
         if let Some(Some(v)) = self.values.get(name) {
-            return Ok(*v);
+            return Ok(v.value);
         }
         match name {
             "Pipipi" | "pi" => Ok(std::f64::consts::PI),
@@ -90,12 +136,26 @@ fn translate_functions(expr: &str) -> String {
     out
 }
 
+/// Run the FLUKA preprocessor (`#define`, `#undef`, `#if`, `#ifdef`,
+/// `#ifndef`, `#elif`, `#else`, `#endif`, `#include` and `$name`
+/// substitution) on a file and return the resulting lines (pyg4ometry
+/// `fluka.preprocessor.preprocess`).
+pub fn preprocess_file(path: impl AsRef<Path>, defines: &[(&str, Option<&str>)]) -> Result<Vec<String>> {
+    let path = path.as_ref();
+    let text = std::fs::read_to_string(path)?;
+    let dir = path.parent().map(|d| d.to_path_buf()).unwrap_or_default();
+    preprocess(&text, &dir, defines)
+}
+
 fn preprocess(text: &str, dir: &Path, defines: &[(&str, Option<&str>)]) -> Result<Vec<String>> {
     let mut defs = Defines { values: HashMap::new() };
     for (n, v) in defines {
+        if n.is_empty() || n.split_whitespace().count() != 1 || n.trim() != *n {
+            return Err(ferr(format!("invalid preprocessor define name: {n:?}")));
+        }
         let value = match v {
-            Some(e) => Some(expr::eval_str(&translate_functions(e), &defs)?),
-            None => None,
+            Some(e) if !e.trim().is_empty() => Some(defs.eval(e)?),
+            _ => None,
         };
         defs.values.insert(n.to_string(), value);
     }
@@ -130,7 +190,7 @@ fn preprocess(text: &str, dir: &Path, defines: &[(&str, Option<&str>)]) -> Resul
                         defs.values.remove(*name);
                     } else {
                         let value = if parts.len() > 2 {
-                            Some(expr::eval_str(&translate_functions(&parts[2..].join("")), &defs)?)
+                            Some(defs.eval(&parts[2..].join(""))?)
                         } else {
                             None
                         };
@@ -194,24 +254,39 @@ fn preprocess(text: &str, dir: &Path, defines: &[(&str, Option<&str>)]) -> Resul
     Ok(out)
 }
 
+/// Text substituted for `$name`: integers without a decimal point, other
+/// values as the shortest round-trip float (Python `repr`).
+fn format_define(v: DefValue) -> String {
+    if v.int {
+        format!("{}", v.value as i64)
+    } else {
+        format!("{:?}", v.value)
+    }
+}
+
 /// Replace `$name` by define values, right-aligned in the token's columns.
 fn substitute_defines(line: &str, defs: &Defines) -> String {
     if !line.contains('$') || line.trim_start().starts_with("$start") || line.trim_start().starts_with("$end") {
         return line.to_string();
     }
-    let mut names: Vec<(&String, f64)> = defs.values.iter().filter_map(|(k, v)| v.map(|v| (k, v))).collect();
+    let mut names: Vec<(&String, DefValue)> = defs.values.iter().filter_map(|(k, v)| v.map(|v| (k, v))).collect();
     names.sort_by_key(|(k, _)| std::cmp::Reverse(k.len()));
     let mut s = line.to_string();
     for (name, value) in names {
         let pat = format!("${name}");
         let mut pos = 0;
-        while let Some(i) = s[pos..].find(&pat).map(|i| i + pos) {
-            let end = i + pat.len();
+        while let Some(found) = s[pos..].find(&pat).map(|i| i + pos) {
+            let end = found + pat.len();
             if s[end..].chars().next().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
                 pos = end;
                 continue;
             }
-            let text = crate::expr::format_f64(value);
+            // a sign stays attached to its value: "-$L" -> "-715"
+            let (i, sign) = match s[..found].chars().last() {
+                Some(c @ ('+' | '-')) => (found - 1, c.to_string()),
+                _ => (found, String::new()),
+            };
+            let text = sign + &format_define(value);
             let width = end - i;
             let replacement = if text.len() < width { format!("{}{}", " ".repeat(width - text.len()), text) } else { text };
             // keep at least one separating space when growing

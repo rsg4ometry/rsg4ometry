@@ -25,14 +25,36 @@ impl Mesh {
     /// Triangulate (fan) the polygons of a CSG object and weld vertices.
     pub fn from_csg(c: &Csg) -> Mesh {
         let mut m = Mesh::default();
-        let mut map: HashMap<(i64, i64, i64), usize> = HashMap::new();
-        let q = 1e9;
+        // weld vertices closer than `tol` (relative to the model size):
+        // look in the neighbouring grid cells too, so that points either
+        // side of a cell boundary are found
+        let scale = c
+            .polygons
+            .iter()
+            .flat_map(|p| p.vertices.iter())
+            .fold(1.0f64, |a, v| a.max(v.x.abs()).max(v.y.abs()).max(v.z.abs()));
+        let tol = 1e-12 * scale;
+        let cell = 4.0 * tol;
+        let mut map: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
         let mut idx = |m: &mut Mesh, v: Vec3| -> usize {
-            let key = ((v.x * q).round() as i64, (v.y * q).round() as i64, (v.z * q).round() as i64);
-            *map.entry(key).or_insert_with(|| {
-                m.vertices.push(v);
-                m.vertices.len() - 1
-            })
+            let key = ((v.x / cell).floor() as i64, (v.y / cell).floor() as i64, (v.z / cell).floor() as i64);
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    for dz in -1..=1 {
+                        if let Some(ids) = map.get(&(key.0 + dx, key.1 + dy, key.2 + dz)) {
+                            for &i in ids {
+                                if (m.vertices[i] - v).length() <= tol {
+                                    return i;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            m.vertices.push(v);
+            let i = m.vertices.len() - 1;
+            map.entry(key).or_default().push(i);
+            i
         };
         for p in &c.polygons {
             let ids: Vec<usize> = p.vertices.iter().map(|v| idx(&mut m, *v)).collect();
@@ -43,7 +65,84 @@ impl Mesh {
                 }
             }
         }
+        m.repair_t_junctions();
         m
+    }
+
+    /// Split triangles at T-junctions: a vertex lying inside an edge that
+    /// has no matching opposite edge (BSP booleans split neighbouring
+    /// polygons differently). Makes the surface watertight without
+    /// changing its shape.
+    pub fn repair_t_junctions(&mut self) {
+        let scale = self.vertices.iter().fold(0.0f64, |a, v| a.max(v.x.abs()).max(v.y.abs()).max(v.z.abs())).max(1.0);
+        let eps = 1e-9 * scale;
+        // vertices sorted by x, to find the candidates of an edge quickly
+        let mut by_x: Vec<usize> = (0..self.vertices.len()).collect();
+        by_x.sort_by(|&i, &j| self.vertices[i].x.total_cmp(&self.vertices[j].x));
+        let xs: Vec<f64> = by_x.iter().map(|&i| self.vertices[i].x).collect();
+        for _ in 0..8 {
+            let mut edges: HashMap<(usize, usize), usize> = HashMap::new();
+            for (ti, t) in self.triangles.iter().enumerate() {
+                for k in 0..3 {
+                    edges.insert((t[k], t[(k + 1) % 3]), ti);
+                }
+            }
+            // triangle -> (edge index in triangle, sorted interior vertices)
+            let mut splits: HashMap<usize, (usize, Vec<usize>)> = HashMap::new();
+            for (&(a, b), &ti) in &edges {
+                if edges.contains_key(&(b, a)) || splits.contains_key(&ti) {
+                    continue;
+                }
+                let (pa, pb) = (self.vertices[a], self.vertices[b]);
+                let d = pb - pa;
+                let l2 = d.dot(d);
+                if l2 == 0.0 {
+                    continue;
+                }
+                let mut on: Vec<(f64, usize)> = Vec::new();
+                let (x0, x1) = (pa.x.min(pb.x) - eps, pa.x.max(pb.x) + eps);
+                let lo = xs.partition_point(|&x| x < x0);
+                let hi = xs.partition_point(|&x| x <= x1);
+                for &vi in &by_x[lo..hi] {
+                    let p = self.vertices[vi];
+                    if vi == a || vi == b {
+                        continue;
+                    }
+                    let t = (p - pa).dot(d) / l2;
+                    if t <= 1e-12 || t >= 1.0 - 1e-12 {
+                        continue;
+                    }
+                    if (pa + d * t - p).length() <= eps {
+                        on.push((t, vi));
+                    }
+                }
+                if !on.is_empty() {
+                    on.sort_by(|x, y| x.0.total_cmp(&y.0));
+                    let tri = self.triangles[ti];
+                    let k = (0..3).find(|&k| tri[k] == a && tri[(k + 1) % 3] == b).unwrap();
+                    splits.insert(ti, (k, on.into_iter().map(|x| x.1).collect()));
+                }
+            }
+            if splits.is_empty() {
+                return;
+            }
+            let mut out = Vec::with_capacity(self.triangles.len() + splits.len() * 2);
+            for (ti, t) in self.triangles.iter().enumerate() {
+                match splits.get(&ti) {
+                    None => out.push(*t),
+                    Some((k, mid)) => {
+                        let (a, b, c) = (t[*k], t[(k + 1) % 3], t[(k + 2) % 3]);
+                        let mut chain = vec![a];
+                        chain.extend(mid);
+                        chain.push(b);
+                        for w in chain.windows(2) {
+                            out.push([w[0], w[1], c]);
+                        }
+                    }
+                }
+            }
+            self.triangles = out;
+        }
     }
 
     pub fn to_csg(&self) -> Csg {
@@ -99,6 +198,68 @@ impl Mesh {
             }
         }
         edges.iter().all(|(&(a, b), &n)| n == 1 && edges.get(&(b, a)) == Some(&1))
+    }
+
+    /// Summary of the mesh's validity and size (pyg4ometry / pycgal
+    /// `info()`).
+    pub fn info(&self) -> MeshInfo {
+        let mut lengths: Vec<f64> = Vec::new();
+        let mut angles: Vec<f64> = Vec::new();
+        for t in &self.triangles {
+            let p = t.map(|i| self.vertices[i]);
+            for k in 0..3 {
+                let (a, b, c) = (p[k], p[(k + 1) % 3], p[(k + 2) % 3]);
+                lengths.push((b - a).length());
+                let (u, v) = ((b - a).normalized(), (c - a).normalized());
+                angles.push(u.dot(v).clamp(-1.0, 1.0).acos().to_degrees());
+            }
+        }
+        let fold = |v: &[f64], f: fn(f64, f64) -> f64, init: f64| v.iter().cloned().fold(init, f);
+        let volume = self.volume();
+        MeshInfo {
+            null: self.triangles.is_empty(),
+            closed: self.is_closed(),
+            triangle: true,
+            outward: volume > 0.0,
+            self_intersect: self.self_intersects(),
+            volume,
+            area: self.area(),
+            number_faces: self.triangles.len(),
+            number_vertices: self.vertices.len(),
+            min_edge: fold(&lengths, f64::min, f64::INFINITY),
+            max_edge: fold(&lengths, f64::max, 0.0),
+            min_angle: fold(&angles, f64::min, f64::INFINITY),
+            max_angle: fold(&angles, f64::max, 0.0),
+        }
+    }
+
+    /// Do two triangles not sharing a vertex intersect?
+    pub fn self_intersects(&self) -> bool {
+        let tris: Vec<[Vec3; 3]> = self.triangles.iter().map(|t| t.map(|i| self.vertices[i])).collect();
+        let boxes: Vec<(Vec3, Vec3)> = tris.iter().map(|t| (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]))).collect();
+        let scale = self.bounding_box().map(|(a, b)| (b - a).length()).unwrap_or(1.0);
+        let eps = 1e-9 * scale;
+        let mut order: Vec<usize> = (0..tris.len()).collect();
+        order.sort_by(|&a, &b| boxes[a].0.x.total_cmp(&boxes[b].0.x));
+        for (k, &i) in order.iter().enumerate() {
+            for &j in &order[k + 1..] {
+                if boxes[j].0.x > boxes[i].1.x + eps {
+                    break;
+                }
+                let (bi, bj) = (boxes[i], boxes[j]);
+                if bi.0.y > bj.1.y + eps || bj.0.y > bi.1.y + eps || bi.0.z > bj.1.z + eps || bj.0.z > bi.1.z + eps {
+                    continue;
+                }
+                let (ti, tj) = (self.triangles[i], self.triangles[j]);
+                if ti.iter().any(|v| tj.contains(v)) {
+                    continue;
+                }
+                if tri_tri_intersect(&tris[i], &tris[j], eps) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Point-in-solid test by ray parity (the mesh must be closed).
@@ -245,6 +406,53 @@ impl Mesh {
         }
         Ok(m)
     }
+}
+
+/// Result of [`Mesh::info`]. Angles are the interior angles of the
+/// triangles, in degrees.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeshInfo {
+    pub null: bool,
+    pub closed: bool,
+    pub triangle: bool,
+    pub outward: bool,
+    pub self_intersect: bool,
+    pub volume: f64,
+    pub area: f64,
+    pub number_faces: usize,
+    pub number_vertices: usize,
+    pub min_edge: f64,
+    pub max_edge: f64,
+    pub min_angle: f64,
+    pub max_angle: f64,
+}
+
+/// Proper intersection of a segment with a triangle (excluding touching
+/// within `eps`).
+fn segment_hits_triangle(p: Vec3, q: Vec3, t: &[Vec3; 3], eps: f64) -> bool {
+    let n = (t[1] - t[0]).cross(t[2] - t[0]);
+    let nl = n.length();
+    if nl == 0.0 {
+        return false;
+    }
+    let n = n * (1.0 / nl);
+    let (dp, dq) = (n.dot(p - t[0]), n.dot(q - t[0]));
+    if (dp > eps && dq > eps) || (dp < -eps && dq < -eps) || (dp.abs() <= eps && dq.abs() <= eps) {
+        return false;
+    }
+    if dp.abs() <= eps || dq.abs() <= eps {
+        return false; // touching only
+    }
+    let x = p + (q - p) * (dp / (dp - dq));
+    // strictly inside the triangle
+    (0..3).all(|k| {
+        let (a, b) = (t[k], t[(k + 1) % 3]);
+        (b - a).cross(x - a).dot(n) > eps * (b - a).length()
+    })
+}
+
+fn tri_tri_intersect(a: &[Vec3; 3], b: &[Vec3; 3], eps: f64) -> bool {
+    (0..3).any(|k| segment_hits_triangle(a[k], a[(k + 1) % 3], b, eps) || segment_hits_triangle(b[k], b[(k + 1) % 3], a, eps))
 }
 
 /// A mesh with a name and material, e.g. one placed volume of a scene.

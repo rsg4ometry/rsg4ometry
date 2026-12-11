@@ -141,3 +141,90 @@ m1 26000 1
     assert!((v - 8000.0).abs() < 1.0, "{v}");
     assert_eq!(g.logical_volumes["C1_lv"].material, "M1_mat");
 }
+
+// ------------------------------------------------------------------ tests/mcnp/test_surfaces.py, test_cell.py
+
+/// One cell `-1` bounded by surface 1 (`kind`, `params`) inside a large
+/// sphere: the deck must write, read back unchanged and convert, and the
+/// cell must hold `inner` and not `outer` (cm).
+fn surface_case(kind: &str, params: &[f64], inner: Vec3, outer: Vec3) {
+    let mut m = mcnp::McnpModel::new("surface test");
+    m.add_surface(mcnp::Surface::new(1, kind, params.to_vec())).unwrap();
+    m.add_surface(mcnp::Surface::new(2, "SO", vec![100.0])).unwrap();
+    let s = |id: i64| mcnp::Geom::Surface { id, facet: None };
+    m.add_cell(mcnp::Cell::new(1, 0, None, mcnp::Geom::And(vec![s(-1), s(-2)]))).unwrap();
+    m.add_cell(mcnp::Cell::new(2, 0, None, mcnp::Geom::And(vec![s(1), s(-2)]))).unwrap();
+    m.add_cell(mcnp::Cell::new(3, 0, None, s(2))).unwrap();
+    let text = mcnp::write_string(&m).unwrap();
+    let back = mcnp::read_str(&text).unwrap_or_else(|e| panic!("{kind}: {e}\n{text}"));
+    assert_eq!(back.surfaces[&1], m.surfaces[&1], "{kind}: written {text}");
+    let f = mcnp::to_fluka(&m).unwrap_or_else(|e| panic!("{kind}: {e}")).model;
+    assert!(inside(&f, "1", inner), "{kind}: {inner:?} should be inside");
+    assert!(!inside(&f, "1", outer), "{kind}: {outer:?} should be outside");
+    assert!(inside(&f, "2", outer), "{kind}: {outer:?} should be in the other cell");
+}
+
+macro_rules! surface_cases {
+    ($($name:ident: $kind:literal, [$($p:expr),*], $inner:expr, $outer:expr;)*) => {$(
+        #[test]
+        fn $name() {
+            surface_case($kind, &[$($p as f64),*], $inner, $outer);
+        }
+    )*};
+}
+
+// Parameters as in pyg4ometry's tests (cones: t² = 25, lower sheet).
+surface_cases! {
+    surface_plane: "P", [1.1, 1.2, 1.3, 1.4], v3(0.0, 0.0, 0.0), v3(1.0, 1.0, 1.0);
+    surface_plane_x: "PX", [1.1], v3(1.0, 0.0, 0.0), v3(1.2, 0.0, 0.0);
+    surface_plane_y: "PY", [1.2], v3(0.0, 1.1, 0.0), v3(0.0, 1.3, 0.0);
+    surface_plane_z: "PZ", [1.3], v3(0.0, 0.0, 1.2), v3(0.0, 0.0, 1.4);
+    surface_sphere_o: "SO", [1.5], v3(1.4, 0.0, 0.0), v3(1.6, 0.0, 0.0);
+    surface_sphere: "S", [1.1, 1.2, 1.3, 1.5], v3(1.1, 1.2, 2.7), v3(1.1, 1.2, 2.9);
+    surface_sphere_x: "SX", [1.1, 1.5], v3(2.5, 0.0, 0.0), v3(2.7, 0.0, 0.0);
+    surface_sphere_y: "SY", [1.2, 1.5], v3(0.0, 2.6, 0.0), v3(0.0, 2.8, 0.0);
+    surface_sphere_z: "SZ", [1.3, 1.5], v3(0.0, 0.0, 2.7), v3(0.0, 0.0, 2.9);
+    surface_cylinder_slash_x: "C/X", [1.2, 1.3, 1.5], v3(50.0, 1.2, 2.7), v3(50.0, 1.2, 2.9);
+    surface_cylinder_slash_y: "C/Y", [1.1, 1.3, 1.5], v3(1.1, -50.0, 2.7), v3(1.1, -50.0, 2.9);
+    surface_cylinder_slash_z: "C/Z", [1.1, 1.2, 1.5], v3(1.1, 2.6, 7.0), v3(1.1, 2.8, 7.0);
+    surface_cylinder_x: "CX", [1.5], v3(50.0, 0.0, 1.4), v3(50.0, 0.0, 1.6);
+    surface_cylinder_y: "CY", [1.5], v3(1.4, 50.0, 0.0), v3(1.6, 50.0, 0.0);
+    surface_cylinder_z: "CZ", [1.5], v3(0.0, 1.4, 50.0), v3(0.0, 1.6, 50.0);
+    surface_cone_slash_x: "K/X", [1.1, 1.2, 1.3, 25, -1], v3(0.1, 1.2, 5.9), v3(0.1, 1.2, 6.5);
+    surface_cone_slash_y: "K/Y", [1.1, 1.2, 1.3, 25, -1], v3(5.9, 0.2, 1.3), v3(6.5, 0.2, 1.3);
+    surface_cone_slash_z: "K/Z", [1.1, 1.2, 1.3, 25, -1], v3(1.1, 5.9, 0.3), v3(1.1, 6.5, 0.3);
+    surface_cone_x: "KX", [1.1, 25, -1], v3(0.1, 0.0, 4.9), v3(0.1, 0.0, 5.1);
+    surface_cone_y: "KY", [1.2, 25, -1], v3(4.9, 0.2, 0.0), v3(5.1, 0.2, 0.0);
+    surface_cone_z: "KZ", [1.3, 25, -1], v3(0.0, 4.9, 0.3), v3(0.0, 5.1, 0.3);
+}
+
+/// `test_cell.py`: a cell made of six (here distinct) planes, given at
+/// construction or added one by one, writes and reads back.
+#[test]
+fn cell_add_surfaces() {
+    let mut m = mcnp::McnpModel::new("cell test");
+    let planes = [("PX", -1.0), ("PX", 1.0), ("PY", -1.0), ("PY", 1.0), ("PZ", -1.0), ("PZ", 1.0)];
+    let mut geometry = vec![];
+    for (i, (kind, d)) in planes.iter().enumerate() {
+        let id = i as i64 + 1;
+        m.add_surface(mcnp::Surface::new(id, kind, vec![*d])).unwrap();
+        geometry.push(mcnp::Geom::Surface { id: if *d < 0.0 { id } else { -id }, facet: None });
+    }
+    let mut built = mcnp::Geom::And(vec![]);
+    for g in &geometry {
+        if let mcnp::Geom::And(v) = &mut built {
+            v.push(g.clone());
+        }
+    }
+    assert_eq!(built, mcnp::Geom::And(geometry.clone()));
+    m.add_cell(mcnp::Cell::new(1, 0, None, built)).unwrap();
+    m.add_cell(mcnp::Cell::new(2, 0, None, mcnp::Geom::Complement(Box::new(mcnp::Geom::And(geometry))))).unwrap();
+    let back = mcnp::read_str(&mcnp::write_string(&m).unwrap()).unwrap();
+    assert_eq!(back.cells[&1].geometry, m.cells[&1].geometry);
+    let mut s = vec![];
+    back.cells[&1].geometry.surfaces(&mut s);
+    assert_eq!(s, vec![1, 2, 3, 4, 5, 6]);
+    let f = mcnp::to_fluka(&m).unwrap().model;
+    assert!(inside(&f, "1", v3(0.5, -0.5, 0.9)));
+    assert!(inside(&f, "2", v3(0.5, -0.5, 1.1)));
+}

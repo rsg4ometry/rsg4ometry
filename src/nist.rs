@@ -272,3 +272,134 @@ pub fn composition(name: &str) -> Option<Vec<(u32, f64)>> {
         }
     COMPOSITIONS.iter().find(|c| c.0 == name).map(|c| c.1.to_vec())
 }
+
+// ------------------------------------------------------------------ full database
+
+/// Isotopic and compositional NIST data as shipped with pyg4ometry
+/// (`nist_elements.txt`, `nist_materials.txt`, extracted from Geant4
+/// 10.7 by BDSIM).
+const NIST_ELEMENTS_TXT: &str = include_str!("data/nist_elements.txt");
+const NIST_MATERIALS_TXT: &str = include_str!("data/nist_materials.txt");
+
+/// A NIST element: `G4_<symbol>` with its isotopes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NistElement {
+    pub z: u32,
+    pub name: String,
+    /// Density of the elemental material (g/cm3).
+    pub density: f64,
+    /// Mean excitation energy (eV).
+    pub ionisation: f64,
+    /// (number of nucleons, molar mass g/mole, abundance)
+    pub isotopes: Vec<(u32, f64, f64)>,
+    pub state: String,
+}
+
+/// A NIST compound material.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NistMaterial {
+    pub name: String,
+    /// g/cm3
+    pub density: f64,
+    /// Mean excitation energy (eV).
+    pub ionisation: f64,
+    /// (Z, number of atoms (approximate), mass fraction)
+    pub elements: Vec<(u32, u32, f64)>,
+    pub state: String,
+}
+
+/// An entry of the NIST database.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NistEntry {
+    Element(NistElement),
+    Material(NistMaterial),
+}
+
+/// Names are made safe as in pyg4ometry (`,` → `_`).
+fn safe_name(n: &str) -> String {
+    n.replace(',', "_")
+}
+
+/// The full NIST database (pyg4ometry `getNistMaterialDict`), keyed by
+/// name, elements first.
+pub fn database() -> &'static indexmap::IndexMap<String, NistEntry> {
+    static DB: std::sync::OnceLock<indexmap::IndexMap<String, NistEntry>> = std::sync::OnceLock::new();
+    DB.get_or_init(|| {
+        let mut db = indexmap::IndexMap::new();
+        let data_lines = |t: &'static str| t.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).collect::<Vec<_>>();
+        let lines = data_lines(NIST_ELEMENTS_TXT);
+        let mut i = 0;
+        while i < lines.len() {
+            let f: Vec<&str> = lines[i].split_whitespace().collect();
+            i += 1;
+            if f.first() != Some(&"element") || f.len() < 7 {
+                continue;
+            }
+            let niso: usize = f[5].parse().unwrap_or(0);
+            let mut isotopes = Vec::new();
+            for _ in 0..niso {
+                let g: Vec<&str> = lines[i].split_whitespace().collect();
+                i += 1;
+                isotopes.push((g[0].parse().unwrap_or(0), g[2].parse().unwrap_or(0.0), g[1].parse().unwrap_or(0.0)));
+            }
+            let name = safe_name(f[2]);
+            db.insert(
+                name.clone(),
+                NistEntry::Element(NistElement {
+                    z: f[1].parse().unwrap_or(0),
+                    name,
+                    density: f[3].parse().unwrap_or(0.0),
+                    ionisation: f[4].parse().unwrap_or(0.0),
+                    isotopes,
+                    state: f[6].to_string(),
+                }),
+            );
+        }
+        let lines = data_lines(NIST_MATERIALS_TXT);
+        let mut i = 0;
+        while i < lines.len() {
+            let f: Vec<&str> = lines[i].split_whitespace().collect();
+            i += 1;
+            if f.first() != Some(&"material") || f.len() < 6 {
+                continue;
+            }
+            let ncom: usize = f[1].parse().unwrap_or(0);
+            let mut elements = Vec::new();
+            for _ in 0..ncom {
+                let g: Vec<&str> = lines[i].split_whitespace().collect();
+                i += 1;
+                elements.push((g[1].parse().unwrap_or(0), g[2].parse().unwrap_or(0), g[3].parse().unwrap_or(0.0)));
+            }
+            let name = safe_name(f[2]);
+            db.insert(
+                name.clone(),
+                NistEntry::Material(NistMaterial {
+                    name,
+                    density: f[3].parse().unwrap_or(0.0),
+                    ionisation: f[4].parse().unwrap_or(0.0),
+                    elements,
+                    state: f[5].to_string(),
+                }),
+            );
+        }
+        db
+    })
+}
+
+/// Look up a NIST element or material by name (`G4_H`, `G4_CONCRETE`).
+pub fn lookup(name: &str) -> Option<&'static NistEntry> {
+    database().get(name)
+}
+
+/// The NIST element with atomic number `z`.
+pub fn element_with_z(z: u32) -> Option<&'static NistElement> {
+    database().values().find_map(|e| match e {
+        NistEntry::Element(el) if el.z == z => Some(el),
+        _ => None,
+    })
+}
+
+/// Names of all NIST materials (pyg4ometry `getNistMaterialList`).
+pub fn material_names() -> Vec<&'static str> {
+    database().keys().map(|k| k.as_str()).collect()
+}

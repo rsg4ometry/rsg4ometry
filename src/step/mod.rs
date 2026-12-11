@@ -31,14 +31,27 @@ pub use tess::TessOptions;
 pub use parser::parse;
 
 /// Options for [`read_file`].
+///
+/// Products are addressed by name or by label, as the entries of
+/// OpenCASCADE's XCAF document that pyg4ometry uses: the top-level
+/// products are `0:1:1:1`, `0:1:1:2`, ... and the `j`-th component
+/// (assembly usage, in file order) of a product with label `l` is
+/// `l:j`, e.g. `0:1:1:1:4`; the bodies of a product follow its
+/// components (`l:(n + b)` for body `b` = 1, 2, ... of a product with `n`
+/// components). Options given for a component apply to the product it
+/// uses (all its instances).
 #[derive(Clone, Debug)]
 pub struct StepOptions {
     pub tess: TessOptions,
     /// Material of every body (overridable per body name with
     /// `materials`).
     pub material: String,
-    /// Material per product/body name.
+    /// Material per product/body name or label (see below).
     pub materials: HashMap<String, String>,
+    /// Products to leave out, by name or label.
+    pub skip: Vec<String>,
+    /// Tessellation per product, by name or label.
+    pub meshing: HashMap<String, TessOptions>,
     pub world_material: String,
     /// Clearance between the model and the world box (mm).
     pub world_margin: f64,
@@ -50,6 +63,8 @@ impl Default for StepOptions {
             tess: TessOptions::default(),
             material: "G4_Galactic".into(),
             materials: HashMap::new(),
+            skip: Vec::new(),
+            meshing: HashMap::new(),
             world_material: "G4_Galactic".into(),
             world_margin: 10.0,
         }
@@ -73,17 +88,21 @@ pub fn read_str(text: &str, opts: &StepOptions) -> Result<Converted<Registry>> {
 #[derive(Default)]
 struct Node {
     name: String,
+    /// Labels of the instances of this product (see [`StepOptions`]).
+    labels: Vec<String>,
+    skipped: bool,
     bodies: Vec<(String, Mesh)>,
     children: Vec<(usize, Affine)>,
 }
 
 struct Reader<'a> {
     f: &'a StepFile,
-    opts: &'a StepOptions,
     warnings: Vec<String>,
     edge_cache: HashMap<(u64, u64), Vec<Vec3>>,
     unit_cache: HashMap<u64, f64>,
     body_cache: HashMap<(u64, u64), Option<Mesh>>,
+    /// Tessellation in use (`opts.tess` or a per-product override).
+    tess: TessOptions,
 }
 
 fn sanitize(s: &str) -> String {
@@ -181,7 +200,7 @@ impl<'a> Reader<'a> {
         let ve = geo.point(a[2].as_ref().ok_or_else(|| Error::Invalid(format!("STEP #{edge}: edge without end")))?)?;
         let same = a.get(4).and_then(|p| p.as_bool()).unwrap_or(true);
         let curve = geo.curve(a[3].as_ref().ok_or_else(|| Error::Invalid(format!("STEP #{edge}: edge without curve")))?)?;
-        let pts = sample_curve(&curve, vs, ve, same, &self.opts.tess);
+        let pts = sample_curve(&curve, vs, ve, same, &self.tess);
         self.edge_cache.insert(key, pts.clone());
         Ok(pts)
     }
@@ -243,7 +262,7 @@ impl<'a> Reader<'a> {
             }
         }
         let tl: Vec<tess::Loop> = loops.into_iter().map(|points| tess::Loop { points }).collect();
-        let mut tris = tess::tessellate(&surf, &tl, &self.opts.tess);
+        let mut tris = tess::tessellate(&surf, &tl, &self.tess);
         if !same {
             for t in &mut tris {
                 t.swap(1, 2);
@@ -524,7 +543,7 @@ fn weld(tris: &[[Vec3; 3]]) -> Mesh {
 
 /// Convert a parsed STEP file.
 pub fn to_registry(f: &StepFile, opts: &StepOptions) -> Result<Converted<Registry>> {
-    let mut rd = Reader { f, opts, warnings: Vec::new(), edge_cache: HashMap::new(), unit_cache: HashMap::new(), body_cache: HashMap::new() };
+    let mut rd = Reader { f, warnings: Vec::new(), edge_cache: HashMap::new(), unit_cache: HashMap::new(), body_cache: HashMap::new(), tess: opts.tess.clone() };
 
     // plain representation links (rep_1 <-> rep_2), excluding transforms
     let mut linked: HashMap<u64, Vec<u64>> = HashMap::new();
@@ -620,21 +639,73 @@ pub fn to_registry(f: &StepFile, opts: &StepOptions) -> Result<Converted<Registr
     // build nodes
     let mut pds: Vec<u64> = f.ids_of("PRODUCT_DEFINITION");
     pds.retain(|p| pd_rep.contains_key(p) || children.contains_key(p));
+    // labels: top-level products 0:1:1:i, components <parent>:j
+    let mut labels: HashMap<u64, Vec<String>> = HashMap::new();
+    {
+        fn label(pd: u64, l: String, children: &HashMap<u64, Vec<(u64, Affine)>>, labels: &mut HashMap<u64, Vec<String>>, depth: usize) {
+            if depth > 64 {
+                return;
+            }
+            for (j, (c, _)) in children.get(&pd).into_iter().flatten().enumerate() {
+                label(*c, format!("{l}:{}", j + 1), children, labels, depth + 1);
+            }
+            labels.entry(pd).or_default().push(l);
+        }
+        for (i, pd) in pds.iter().filter(|p| !is_child.contains(p)).enumerate() {
+            label(*pd, format!("0:1:1:{}", i + 1), &children, &mut labels, 0);
+        }
+    }
     let mut nodes: Vec<Node> = Vec::new();
     let mut index: HashMap<u64, usize> = HashMap::new();
     for pd in &pds {
         index.insert(*pd, nodes.len());
-        nodes.push(Node { name: pd_name(*pd), ..Default::default() });
+        let name = pd_name(*pd);
+        let labels = labels.remove(pd).unwrap_or_default();
+        let skipped = opts.skip.iter().any(|k| *k == name || labels.contains(k));
+        nodes.push(Node { name, labels, skipped, ..Default::default() });
     }
     // reps reached through an assembly's own links belong to children:
     // exclude child reps when collecting an assembly's bodies
     for pd in &pds {
+        let k = index[pd];
+        if nodes[k].skipped {
+            continue;
+        }
         let mut bodies = Vec::new();
         if let Some(rep) = pd_rep.get(pd) {
-            let mut seen: HashSet<u64> = children.get(pd).into_iter().flatten().filter_map(|(c, _)| pd_rep.get(c).copied()).collect();
-            rd.rep_bodies(*rep, &linked, &mut seen, &mut bodies)?;
+            let n = &nodes[k];
+            let tess = std::iter::once(&n.name).chain(&n.labels).find_map(|key| opts.meshing.get(key)).cloned();
+            if let Some(t) = &tess {
+                rd.tess = t.clone();
+                rd.edge_cache.clear();
+                rd.body_cache.clear();
+            }
+            let seen: HashSet<u64> = children.get(pd).into_iter().flatten().filter_map(|(c, _)| pd_rep.get(c).copied()).collect();
+            rd.rep_bodies(*rep, &linked, &mut seen.clone(), &mut bodies)?;
+            if tess.is_some() {
+                rd.tess = opts.tess.clone();
+                rd.edge_cache.clear();
+                rd.body_cache.clear();
+            }
+            // bodies with their own tessellation
+            let nc = children.get(pd).map_or(0, |c| c.len());
+            for b in 0..bodies.len() {
+                let body_labels = body_labels(&nodes[k].labels, nc, b);
+                if let Some(t) = body_labels.iter().find_map(|key| opts.meshing.get(key)) {
+                    rd.tess = t.clone();
+                    rd.edge_cache.clear();
+                    rd.body_cache.clear();
+                    let mut again = Vec::new();
+                    rd.rep_bodies(*rep, &linked, &mut seen.clone(), &mut again)?;
+                    if let Some(body) = again.into_iter().nth(b) {
+                        bodies[b] = body;
+                    }
+                    rd.tess = opts.tess.clone();
+                    rd.edge_cache.clear();
+                    rd.body_cache.clear();
+                }
+            }
         }
-        let k = index[pd];
         nodes[k].bodies = bodies;
         nodes[k].children = children.get(pd).into_iter().flatten().filter_map(|(c, x)| index.get(c).map(|i| (*i, *x))).collect();
     }
@@ -648,12 +719,18 @@ pub fn to_registry(f: &StepFile, opts: &StepOptions) -> Result<Converted<Registr
                 rd.rep_bodies(rep, &HashMap::new(), &mut seen, &mut bodies)?;
             }
         }
-        nodes.push(Node { name: "model".into(), bodies, children: vec![] });
+        nodes.push(Node { name: "model".into(), labels: vec!["0:1:1:1".into()], bodies, ..Default::default() });
         roots = vec![0];
     }
     let mut warnings = std::mem::take(&mut rd.warnings);
     let reg = build_registry(&nodes, &roots, opts, &mut warnings)?;
     Ok(Converted { model: reg, warnings })
+}
+
+/// Labels of body `b` (from 0) of a product with labels `labels` and
+/// `ncomponents` components.
+fn body_labels(labels: &[String], ncomponents: usize, b: usize) -> Vec<String> {
+    labels.iter().map(|l| format!("{l}:{}", ncomponents + b + 1)).collect()
 }
 
 fn build_registry(nodes: &[Node], roots: &[usize], opts: &StepOptions, warnings: &mut Vec<String>) -> Result<Registry> {
@@ -702,7 +779,13 @@ fn build_registry(nodes: &[Node], roots: &[usize], opts: &StepOptions, warnings:
         let n = &nodes[k];
         let mut daughters: Vec<(String, Affine)> = Vec::new();
         let mut bb: Option<Aabb> = None;
+        let mut skipped = false;
         for (bi, (bname, mesh)) in n.bodies.iter().enumerate() {
+            let blabels = body_labels(&n.labels, n.children.len(), bi);
+            if opts.skip.iter().any(|k| blabels.contains(k)) {
+                skipped = true;
+                continue;
+            }
             let base = if n.bodies.len() == 1 || bname.trim().is_empty() {
                 if n.bodies.len() == 1 { n.name.clone() } else { format!("{}_{bi}", n.name) }
             } else {
@@ -710,7 +793,14 @@ fn build_registry(nodes: &[Node], roots: &[usize], opts: &StepOptions, warnings:
             };
             let lv = unique(&base);
             let solid = mesh_to_tessellated(reg, mesh, &format!("{lv}_solid"))?;
-            let material = opts.materials.get(&n.name).or_else(|| opts.materials.get(bname)).cloned().unwrap_or_else(|| opts.material.clone());
+            let material = blabels
+                .iter()
+                .chain(std::iter::once(bname))
+                .chain(std::iter::once(&n.name))
+                .chain(&n.labels)
+                .find_map(|key| opts.materials.get(key))
+                .cloned()
+                .unwrap_or_else(|| opts.material.clone());
             mat(reg, &material)?;
             reg.add_logical_volume(LogicalVolume::new(&lv, &solid, &material))?;
             if let Some((lo, hi)) = mesh.bounding_box() {
@@ -720,6 +810,10 @@ fn build_registry(nodes: &[Node], roots: &[usize], opts: &StepOptions, warnings:
             daughters.push((lv, Affine::IDENTITY));
         }
         for (c, xf) in &n.children {
+            if nodes[*c].skipped {
+                skipped = true;
+                continue;
+            }
             build(*c, nodes, reg, vol, bbox, unique, mat, opts, depth + 1, warnings)?;
             if let (Some(name), cb) = (&vol[*c], bbox[*c]) {
                 daughters.push((name.clone(), *xf));
@@ -730,7 +824,9 @@ fn build_registry(nodes: &[Node], roots: &[usize], opts: &StepOptions, warnings:
             }
         }
         if daughters.is_empty() {
-            warnings.push(format!("STEP: product `{}` has no geometry", n.name));
+            if !skipped {
+                warnings.push(format!("STEP: product `{}` has no geometry", n.name));
+            }
             return Ok(());
         }
         let name = if daughters.len() == 1 && n.children.is_empty() {

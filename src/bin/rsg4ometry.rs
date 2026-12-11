@@ -10,6 +10,7 @@ const USAGE: &str = "\
 rsg4ometry - GDML geometry toolkit
 
 USAGE:
+  rsg4ometry -i <in> [options]   (pyg4ometry-style options, see -h)
   rsg4ometry info     <in>
   rsg4ometry check    <in> [--volume LV] [--no-recursive] [--nslice N]
   rsg4ometry convert  <in> <out> [--with-world] [--nslice N] [--nstack N] [--volume LV] [--to FORMAT]
@@ -204,6 +205,22 @@ fn run(args: &[String]) -> Result<bool> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // pyg4ometry-style options (`-i FILE ...`)
+    if args.first().is_some_and(|a| a.starts_with('-')) {
+        use rsg4ometry::cli::{self, CliError};
+        return match cli::main(&args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(CliError::Help) => {
+                print!("{}", cli::USAGE);
+                ExitCode::SUCCESS
+            }
+            Err(CliError::Exit(c)) => ExitCode::from(c as u8),
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::from(2)
+            }
+        };
+    }
     match run(&args) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
