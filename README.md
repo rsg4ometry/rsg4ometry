@@ -2,10 +2,6 @@
 
 [![CI](https://github.com/rsg4ometry/rsg4ometry/actions/workflows/ci.yml/badge.svg)](https://github.com/rsg4ometry/rsg4ometry/actions/workflows/ci.yml)
 
-**[rsg4ometry.github.io/rsg4ometry](https://rsg4ometry.github.io/rsg4ometry/)** ·
-example: **[GDML Viewer](https://rsg4ometry.github.io/gdml-viewer/)**, a 3D
-viewer for GDML files built on this package
-
 A pure-Rust toolkit for Geant4 geometry and GDML, modelled on
 [pyg4ometry](https://github.com/g4edge/pyg4ometry). It needs no Python,
 Geant4, CGAL, OpenCascade, ROOT or VTK. Its dependencies are `roxmltree`,
@@ -23,6 +19,11 @@ for o in analysis::check_overlaps(&reg, world, true, &Default::default())? {
 println!("{:.3} kg", analysis::mass(&reg, world, MeshOptions::default())?);
 gdml::write_file(&reg, "out.gdml")?;
 ```
+
+* **Documentation:** the [web site](https://rsg4ometry.github.io/rsg4ometry/)
+  and the [API reference](https://docs.rs/rsg4ometry) on docs.rs.
+* **Example:** [GDML Viewer](https://rsg4ometry.github.io/gdml-viewer/), a 3D
+  viewer for GDML files built on this package.
 
 ## Install
 
