@@ -20,6 +20,20 @@ println!("{:.3} kg", analysis::mass(&reg, world, MeshOptions::default())?);
 gdml::write_file(&reg, "out.gdml")?;
 ```
 
+## Install
+
+As a library:
+
+```
+cargo add rsg4ometry
+```
+
+The command-line tool:
+
+```
+cargo install rsg4ometry
+```
+
 ## Features
 
 | pyg4ometry | rsg4ometry |

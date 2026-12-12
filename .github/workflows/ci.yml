@@ -44,3 +44,7 @@ jobs:
 
       - name: Test
         run: cargo test --release --no-fail-fast --locked
+
+      # what crates.io would get: the package builds on its own
+      - name: Package
+        run: cargo package --locked
