@@ -130,3 +130,18 @@ jobs:
           else
             gh release create "$TAG" dist/* --verify-tag --title "rsg4ometry ${TAG#v}" --generate-notes
           fi
+
+  site:
+    name: Update the web site
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      # the site is built from main, not from this tag, by the Pages workflow
+      # as it is on main
+      - name: Start the Pages workflow on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run pages.yml --ref main

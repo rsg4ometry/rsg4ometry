@@ -5,12 +5,13 @@ edition = "2024"
 description = "Geant4 geometry and GDML in pure Rust: read, check, convert (FLUKA, MCNP, STEP, ROOT, STL) and export detector geometry. A port of pyg4ometry."
 license = "MIT"
 repository = "https://github.com/rsg4ometry/rsg4ometry"
+homepage = "https://rsg4ometry.github.io/rsg4ometry/"
 readme = "README.md"
 keywords = ["geant4", "gdml", "geometry", "fluka", "physics"]
 categories = ["science", "simulation", "parser-implementations", "command-line-utilities"]
 # the test data submodule (the data-driven tests skip without it) and
-# repository-only files stay out of the package
-exclude = ["testdata", ".github", ".gitmodules"]
+# repository-only files (the web site, CI) stay out of the package
+exclude = ["testdata", "site", ".github", ".gitmodules"]
 
 [dependencies]
 indexmap = "2.14.2"

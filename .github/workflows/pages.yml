@@ -1,0 +1,67 @@
+name: Web site
+
+# Builds the web site from main and publishes it to GitHub Pages. The
+# release workflow starts it on main after each release, so the site always
+# comes from main (never from the tag), pointing at the latest release. Run
+# it by hand to republish.
+on:
+  workflow_dispatch:
+
+# one publish at a time; a newer one waits rather than cancelling
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build the site
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          # the example detector shown on the page
+          submodules: true
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build rsg4ometry
+        run: cargo build --release --locked --bin rsg4ometry
+
+      - name: Latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: echo "TAG=$(gh release view --json tagName --jq .tagName)" >> "$GITHUB_ENV"
+
+      - name: Build the site
+        run: python3 site/build.py _site "$TAG"
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    name: Publish to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

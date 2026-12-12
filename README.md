@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/rsg4ometry/rsg4ometry/actions/workflows/ci.yml/badge.svg)](https://github.com/rsg4ometry/rsg4ometry/actions/workflows/ci.yml)
 
+**[rsg4ometry.github.io/rsg4ometry](https://rsg4ometry.github.io/rsg4ometry/)**
+
 A pure-Rust toolkit for Geant4 geometry and GDML, modelled on
 [pyg4ometry](https://github.com/g4edge/pyg4ometry). It needs no Python,
 Geant4, CGAL, OpenCascade, ROOT or VTK. Its dependencies are `roxmltree`,
@@ -129,6 +131,10 @@ for them.
   preserves volumes.
 * ROOT: the TGeo files of the test data reproduce the volumes and extents of
   the corresponding GDML files (`tests/root.rs`).
+
+The web site is `site/`: `python3 site/build.py OUT TAG` builds it (after
+`cargo build --release`, with the test data). The Pages workflow publishes
+it from main after each release.
 
 The pyg4ometry test data (`g4edge/testdata`, about 24 MB) is the `testdata`
 git submodule. Fetch it with `git submodule update --init` (or clone with

@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rsg4ometry: Geant4 geometry in pure Rust</title>
+<meta name="description" content="Read, check, convert and export Geant4 and GDML detector geometry in pure Rust. FLUKA, MCNP, STEP, ROOT, STL and more. A port of pyg4ometry.">
+<meta property="og:title" content="rsg4ometry">
+<meta property="og:description" content="Geant4 geometry and GDML in pure Rust: read, check, convert and export detector geometry.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script>
+<script type="module" src="viewer.js"></script>
+</head>
+<body>
+
+<header class="nav">
+  <a class="brand" href="#top" aria-label="rsg4ometry home">
+    <img src="favicon.svg" alt="" width="26" height="26">
+    <span>rsg4ometry</span>
+  </a>
+  <nav>
+    <a href="#features">Features</a>
+    <a href="#install">Install</a>
+    <a href="#cli">Command line</a>
+    <a href="https://docs.rs/rsg4ometry">API docs</a>
+    <a class="gh" href="https://github.com/rsg4ometry/rsg4ometry">GitHub</a>
+  </nav>
+</header>
+
+<main id="top">
+
+<section class="hero">
+  <div class="hero-text">
+    <a class="release" href="https://github.com/rsg4ometry/rsg4ometry/releases/tag/{{TAG}}">
+      <span class="dot"></span> {{TAG}} released
+    </a>
+    <h1>Detector geometry,<br><em>in pure Rust.</em></h1>
+    <p class="lede">
+      Read, check, convert and export Geant4 geometry. GDML, FLUKA, MCNP,
+      STEP and ROOT in; GDML, FLUKA, MCNP, STEP, glTF, STL and more out.
+      No Python, no Geant4, no CAD kernel: one small binary.
+    </p>
+    <div class="cta">
+      <a class="btn primary" href="#install">Install</a>
+      <a class="btn" href="https://docs.rs/rsg4ometry">Read the docs</a>
+    </div>
+    <div class="snippet" data-copy="cargo install rsg4ometry">
+      <span class="prompt">$</span> <code>cargo install rsg4ometry</code>
+      <button type="button" class="copy" aria-label="Copy the command">Copy</button>
+    </div>
+  </div>
+
+  <figure class="stage" id="stage">
+    <canvas id="viewer" aria-label="3D view of the Par02 example detector, cut away to show its layers"></canvas>
+    <div class="fallback">The 3D view needs WebGL.</div>
+    <figcaption>
+      <div class="legend" id="legend"></div>
+      <label class="toggle"><input type="checkbox" id="cut" checked> Cutaway</label>
+      <span class="credit">Geant4's Par02 example detector, exported to glTF by rsg4ometry. Drag to turn; double-click to allow zoom.</span>
+    </figcaption>
+  </figure>
+</section>
+
+<section class="formats" aria-label="Supported formats">
+  <div class="fmt"><b>GDML</b><span>read · write</span></div>
+  <div class="fmt"><b>FLUKA</b><span>read · write</span></div>
+  <div class="fmt"><b>MCNP</b><span>read · write</span></div>
+  <div class="fmt"><b>STEP</b><span>read · write</span></div>
+  <div class="fmt"><b>ROOT</b><span>read TGeo</span></div>
+  <div class="fmt"><b>STL</b><span>read · write</span></div>
+  <div class="fmt"><b>glTF · USD</b><span>export</span></div>
+  <div class="fmt"><b>VTK · OBJ · PLY</b><span>export</span></div>
+</section>
+
+<section id="features" class="section">
+  <h2>Everything pyg4ometry does, without the stack under it</h2>
+  <p class="sub">
+    A port of <a href="https://github.com/g4edge/pyg4ometry">pyg4ometry</a>
+    that needs no Python, Geant4, CGAL, OpenCascade, ROOT or VTK.
+  </p>
+  <div class="grid">
+    <article class="card">
+      <h3>Every GDML solid</h3>
+      <p>From boxes and tubes to twisted solids, tessellated meshes,
+      multi-unions and scaled solids. Expressions stay symbolic, so
+      changing a define changes the geometry.</p>
+    </article>
+    <article class="card">
+      <h3>Overlap checking</h3>
+      <p>Finds overlapping daughters, daughters sticking out of their
+      mother and coplanar surfaces, then confirms each overlap by sampling
+      points.</p>
+    </article>
+    <article class="card">
+      <h3>Format conversion</h3>
+      <p>Geant4 to and from FLUKA and MCNP, using exact bodies where they
+      exist. STEP B-reps and ROOT TGeo files become Geant4 volumes.</p>
+    </article>
+    <article class="card">
+      <h3>CSG meshing</h3>
+      <p>A BSP boolean engine meshes any volume tree into triangles:
+      export it to glTF, USD, VTK or STL, or clip and slice it.</p>
+    </article>
+    <article class="card">
+      <h3>Mass, extent, materials</h3>
+      <p>Masses from meshed volumes and a built-in NIST material table.
+      Swap a volume's material or solid from the command line.</p>
+    </article>
+    <article class="card">
+      <h3>Small and portable</h3>
+      <p>Seven pure-Rust dependencies. Static binaries for Linux, macOS
+      and Windows, or one line in your <code>Cargo.toml</code>.</p>
+    </article>
+  </div>
+</section>
+
+<section class="section split">
+  <div>
+    <h2>A library&hellip;</h2>
+    <p class="sub">Load a detector, check it, weigh it and write it back out.</p>
+    <pre class="code"><code><span class="k">use</span> rsg4ometry::{analysis, gdml, mesh::MeshOptions};
+
+<span class="k">let</span> reg = gdml::<span class="f">read_file</span>(<span class="s">"detector.gdml"</span>)?;
+<span class="k">let</span> world = reg.<span class="f">world_volume</span>()?;
+<span class="k">let</span> overlaps =
+    analysis::<span class="f">check_overlaps</span>(&amp;reg, world, <span class="k">true</span>, &amp;Default::<span class="f">default</span>())?;
+<span class="k">for</span> o <span class="k">in</span> overlaps {
+    <span class="m">println!</span>(<span class="s">"{o}"</span>);
+}
+<span class="k">let</span> kg = analysis::<span class="f">mass</span>(&amp;reg, world, MeshOptions::<span class="f">default</span>())?;
+<span class="m">println!</span>(<span class="s">"{kg:.3} kg"</span>);
+gdml::<span class="f">write_file</span>(&amp;reg, <span class="s">"out.gdml"</span>)?;</code></pre>
+  </div>
+  <div id="cli">
+    <h2>&hellip;and a command line</h2>
+    <p class="sub">The same tools from your shell, with pyg4ometry's options too.</p>
+    <pre class="code term"><code><span class="p">$</span> rsg4ometry info Par02FullDetector.gdml
+<span class="o">{{INFO}}</span>
+<span class="p">$</span> rsg4ometry check    det.gdml
+<span class="p">$</span> rsg4ometry convert  det.gdml det.inp   <span class="c"># Geant4 → FLUKA</span>
+<span class="p">$</span> rsg4ometry convert  part.step det.gdml --material G4_Al
+<span class="p">$</span> rsg4ometry -i det.gdml -o det.gltf</code></pre>
+  </div>
+</section>
+
+<section id="install" class="section">
+  <h2>Install</h2>
+  <div class="install">
+    <div class="card">
+      <h3>As a library</h3>
+      <div class="snippet" data-copy="cargo add rsg4ometry">
+        <span class="prompt">$</span> <code>cargo add rsg4ometry</code>
+        <button type="button" class="copy" aria-label="Copy the command">Copy</button>
+      </div>
+      <h3>The command-line tool</h3>
+      <div class="snippet" data-copy="cargo install rsg4ometry">
+        <span class="prompt">$</span> <code>cargo install rsg4ometry</code>
+        <button type="button" class="copy" aria-label="Copy the command">Copy</button>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Prebuilt binaries <span class="ver">{{TAG}}</span></h3>
+      <ul class="downloads">
+        <li data-os="linux"><a href="https://github.com/rsg4ometry/rsg4ometry/releases/download/{{TAG}}/rsg4ometry-{{TAG}}-x86_64-unknown-linux-musl.tar.gz">Linux <small>x86_64</small></a></li>
+        <li data-os="linux"><a href="https://github.com/rsg4ometry/rsg4ometry/releases/download/{{TAG}}/rsg4ometry-{{TAG}}-aarch64-unknown-linux-musl.tar.gz">Linux <small>ARM64</small></a></li>
+        <li data-os="mac"><a href="https://github.com/rsg4ometry/rsg4ometry/releases/download/{{TAG}}/rsg4ometry-{{TAG}}-aarch64-apple-darwin.tar.gz">macOS <small>Apple Silicon</small></a></li>
+        <li data-os="mac"><a href="https://github.com/rsg4ometry/rsg4ometry/releases/download/{{TAG}}/rsg4ometry-{{TAG}}-x86_64-apple-darwin.tar.gz">macOS <small>Intel</small></a></li>
+        <li data-os="win"><a href="https://github.com/rsg4ometry/rsg4ometry/releases/download/{{TAG}}/rsg4ometry-{{TAG}}-x86_64-pc-windows-msvc.zip">Windows <small>x86_64</small></a></li>
+      </ul>
+      <p class="note">Linux builds are static and run on any distribution.
+      Checksums are on the <a href="https://github.com/rsg4ometry/rsg4ometry/releases/tag/{{TAG}}">release page</a>.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <h2>Tested against pyg4ometry's own data</h2>
+  <div class="stats">
+    <div><b>456<small>/461</small></b><span>GDML files read, rewritten and meshed. The rest are meant to fail.</span></div>
+    <div><b>216<small>/217</small></b><span>FLUKA inputs converted to Geant4, checked by sampling points.</span></div>
+    <div><b>271</b><span>files taken Geant4 → MCNP → FLUKA with the regions reproduced exactly.</span></div>
+    <div><b>10<small>/10</small></b><span>STEP files read into watertight bodies.</span></div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <p>
+    <b>rsg4ometry</b> · MIT licence ·
+    <a href="https://github.com/rsg4ometry/rsg4ometry">GitHub</a> ·
+    <a href="https://crates.io/crates/rsg4ometry">crates.io</a> ·
+    <a href="https://docs.rs/rsg4ometry">docs.rs</a>
+  </p>
+  <p class="small">
+    A port of <a href="https://github.com/g4edge/pyg4ometry">pyg4ometry</a>.
+    Built from <a href="https://github.com/rsg4ometry/rsg4ometry/commit/{{COMMIT}}"><code>{{COMMIT_SHORT}}</code></a> on main.
+  </p>
+</footer>
+
+<script>
+  // copy buttons
+  for (const s of document.querySelectorAll(".snippet")) {
+    s.querySelector(".copy").addEventListener("click", async (e) => {
+      try {
+        await navigator.clipboard.writeText(s.dataset.copy);
+        e.target.textContent = "Copied";
+        setTimeout(() => { e.target.textContent = "Copy"; }, 1500);
+      } catch {}
+    });
+  }
+  // point at this computer's download
+  const ua = navigator.userAgent;
+  const os = /Windows/.test(ua) ? "win" : /Mac/.test(ua) ? "mac" : /Linux/.test(ua) ? "linux" : "";
+  for (const li of document.querySelectorAll(`.downloads [data-os="${os}"]`)) li.classList.add("yours");
+</script>
+</body>
+</html>
