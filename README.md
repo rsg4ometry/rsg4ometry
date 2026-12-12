@@ -61,29 +61,21 @@ or download a prebuilt binary for Linux, macOS or Windows from the
 | `pyoce` / `freecad` (STEP) | `step`: a STEP Part 21 parser and B-rep tessellator for planes, cylinders, cones, spheres, tori, surfaces of revolution and extrusion, and (rational) B-spline surfaces. Edges are lines, circles, ellipses, B-splines and polylines; faceted B-reps are also read. It handles assemblies (`NAUO`/`CDSR`/item-defined transformations, mapped items) and length units. Bodies become watertight tessellated solids, and products become assembly volumes. `step::write_file` exports faceted B-reps. |
 | `io.ROOTTGeo` | `root`: a ROOT file reader driven by the file's own `TStreamerInfo` (zlib/LZ4/ZSTD/XZ), with no ROOT installation. It converts a `TGeoManager` to a registry: all TGeo shapes, composite shapes, matrices including reflections, assemblies, X/Y/Z division nodes, and materials, mixtures, elements and isotopes. |
 
-### Command-line tool
+## Command line
+
+`rsg4ometry` has two interfaces. Subcommands (`rsg4ometry check det.gdml`)
+do one thing each. Options in pyg4ometry's style (`rsg4ometry -i det.gdml
+-c`) combine loading, editing, reports and output in one run. A first
+argument starting with `-` selects the option style.
 
 ```
 rsg4ometry info     det.gdml           # contents summary
 rsg4ometry tree     det.gdml --depth 3
 rsg4ometry check    det.gdml           # overlaps / protrusions / coplanar surfaces
 rsg4ometry mass     det.gdml --volume calo_lv
-rsg4ometry extent   det.gdml
-rsg4ometry convert  det.gdml det.vtk   # or .stl .obj .ply .gdml
 rsg4ometry convert  det.gdml det.inp   # Geant4 -> FLUKA
-rsg4ometry convert  deck.mcnp det.gdml # MCNP -> Geant4 (also .i)
 rsg4ometry convert  part.step det.gdml --material G4_Al
-rsg4ometry convert  geom.root det.gdml # TGeo -> Geant4
-```
 
-Every command accepts `.gdml`, `.inp` (FLUKA), `.mcnp`/`.i` (MCNP),
-`.step`/`.stp`, `.root` and `.stl` inputs. Use `--format` / `--to` to
-override the format chosen from the file extension.
-
-pyg4ometry's option-style command line works too (`rsg4ometry -h` lists
-every option):
-
-```
 rsg4ometry -i det.gdml -c                         # check overlaps
 rsg4ometry -i det.gdml -o det.gltf                # convert / export
 rsg4ometry -i det.gdml -s tube,rmax=10,z=50 -x target_lv -o new.gdml
@@ -91,10 +83,128 @@ rsg4ometry -i det.gdml -m '{"target_lv":"G4_Fe"}' -o new.gdml
 rsg4ometry -i part.stl -f 0.1,300 -F features.dat # flat edge loops > 300 mm
 ```
 
-`-s` takes a solid type (GDML `tube` or pyg4ometry `Tubs`) and GDML
-attributes, rather than pyg4ometry's Python constructor code. `-m` and
-`-f` / `-F` are implemented here; pyg4ometry raises `NotImplementedError`
-for them.
+`rsg4ometry --version` prints the version, `rsg4ometry -h` lists the options
+and `rsg4ometry -z` prints the pyg4ometry citation.
+
+### Input formats
+
+Both interfaces choose the input format from the file extension:
+
+| Extension | Format |
+|---|---|
+| `.gdml` (and `.xml` with `-i`) | GDML |
+| `.inp` | FLUKA, converted to Geant4 |
+| `.mcnp`, `.i` | MCNP, converted to Geant4 |
+| `.step`, `.stp` | STEP, tessellated into watertight bodies |
+| `.root` | ROOT file with a `TGeoManager` |
+| `.stl` | STL, as one tessellated solid of `G4_Galactic` |
+
+Conversion warnings are printed to standard error (with `-i`, only with
+`-V`).
+
+### Subcommands
+
+```
+rsg4ometry COMMAND INPUT [OUTPUT] [options]
+```
+
+| Command | Does |
+|---|---|
+| `info INPUT` | Name of the world volume and counts of defines, materials, solids and volumes, solid types and material use. |
+| `tree INPUT` | The volume tree: each placement as `name -> logical volume`, with its kind (replica, division, ...). |
+| `check INPUT` | Overlaps between daughters, protrusions from the mother and coplanar surfaces, recursively. Prints each and the count. |
+| `mass INPUT` | Mass of the world volume, or `--volume`, in kg. |
+| `extent INPUT` | Bounding box of the world volume, or `--volume`, in mm. |
+| `convert INPUT OUTPUT` | Write the geometry in the format of `OUTPUT`'s extension (see below). |
+
+Options of the subcommands:
+
+| Option | Commands | Meaning |
+|---|---|---|
+| `--format FORMAT` | all | Input format, instead of the extension: `gdml`, `fluka`, `mcnp`, `step`, `root` or `stl`. |
+| `--volume LV` | `check`, `mass`, `extent`, `convert` | Logical volume to work on instead of the world. `convert` uses it for FLUKA and MCNP output only. |
+| `--depth N` | `tree` | Limit the depth: 0 shows the world's daughters only, and each step adds one level. |
+| `--no-recursive` | `check` | Check only the daughters of the volume itself, not their daughters. |
+| `--nslice N`, `--nstack N` | `check`, `mass`, `convert` | Mesh resolution of curved solids (default 16 and 16). |
+| `--to FORMAT` | `convert` | Output format, instead of the extension: `gdml`, `fluka`, `mcnp` or `step`. Meshes always take their format from the extension. |
+| `--with-world` | `convert` | Include the world volume in mesh output (`.stl`, `.obj`, `.ply`, `.vtk`). |
+| `--material NAME` | STEP input | Material of all bodies (default `G4_Galactic`). |
+| `--tolerance MM` | STEP input | Chord tolerance of the tessellation, in mm (default 0.05). |
+
+`convert` writes `.gdml`, `.inp` (FLUKA), `.mcnp` or `.i` (MCNP), `.step` or
+`.stp` (faceted B-reps), and meshes as `.stl`, `.obj`, `.ply` or `.vtk`.
+ROOT files cannot be written.
+
+Exit status: 0 on success; 1 if `check` finds overlaps, or for a missing
+argument or unknown command (the usage is printed); 2 for an error.
+
+### Options (pyg4ometry style)
+
+```
+rsg4ometry -i FILE [options]
+```
+
+Long options also take their value after `=`, as in `--output=det.gdml`.
+Numbers can be expressions, such as `0,pi/6,0`.
+
+**General**
+
+| Option | Meaning |
+|---|---|
+| `-i`, `--file FILE` | Input file (required). |
+| `-h`, `--help` | Show the options and exit. |
+| `--version` | Print the version and exit. |
+| `-z`, `--citation` | Print the pyg4ometry citation and exit. |
+| `-V`, `--verbose` | Report each step, and print conversion warnings. |
+
+**Selecting and editing the geometry**
+
+| Option | Meaning |
+|---|---|
+| `-l`, `--logical NAME` | Use logical volume `NAME` as the world. |
+| `-e`, `--append FILE` | Place the daughters of another file's world in this world. Clashing names are renamed. |
+| `-C`, `--clip X,Y,Z` | Clip the geometry to a box with these full lengths in mm, centred on the world's origin (move it with `-r` and `-t`). The world keeps its own solid. |
+| `-r`, `--rotation X,Y,Z` | Rotation (Tait-Bryan angles, rad) of the `-C` clip box or the `-s` solid. |
+| `-t`, `--translation X,Y,Z` | Translation (mm) of the `-C` clip box or the `-s` solid. |
+| `-x`, `--exchange NAME` | Logical volume that `-s` and `-m` change. |
+| `-s`, `--solid TYPE,A=V,...` | Replace the solid of the `-x` volume. `TYPE` is a GDML solid (`box`, `tube`, ...) or a pyg4ometry class (`Box`, `Tubs`, ...), followed by its GDML attributes, plus optionally `name`, `lunit` and `aunit`. An unknown attribute is an error that lists the valid ones. `-r` and `-t` place the new solid relative to the volume's daughters, as pyg4ometry's `replaceSolid` does. |
+| `-m`, `--material MAP` | Change materials: `{"lv1":"mat1","lv2":"mat2"}` (quotes and braces optional), or just a material for the `-x` volume. A material is one of the geometry's own, or a NIST material (`G4_Fe`, or `Fe` for it). |
+
+**Reports**
+
+| Option | Meaning |
+|---|---|
+| `-a`, `--analysis` | Contents summary, number of placed volumes and the world's mass. |
+| `-I`, `--info reg\|tree\|instances` | Contents summary (`reg`), volume tree (`tree`) or number of placements of each logical volume (`instances`). |
+| `-b`, `--bounding` | Bounding box of the world, in mm. |
+| `-c`, `--checkoverlaps` | Check for overlaps, protrusions and coplanar surfaces, recursively. |
+| `-n`, `--nullmesh` | List solids that mesh to nothing or cannot be meshed. |
+| `-d`, `--compare FILE` | Compare the geometry with another file: names, solids, shapes (extent, volume, area), placements, copy numbers and materials, daughter by daughter. Prints the differences and their count. |
+| `-f`, `--feature PQ,C` | Feature extraction: print the edge loops of the meshed geometry that are flat (plane quality below `PQ`) and longer than `C` mm, such as flanges and end faces. |
+| `-F`, `--featureExtractOutput FILE` | Write the features to `FILE` (`.dat`): those selected by `-f`, or all of them without `-f`. |
+
+**Output**
+
+| Option | Meaning |
+|---|---|
+| `-o`, `--output FILE` | Write the geometry. The extension chooses the format: `.gdml`, `.inp` (FLUKA), `.mcnp`, `.step`/`.stp`, or a scene for viewing: `.gl`/`.gltf`/`.glb`, `.html` (three.js viewer), `.usd`/`.usda`/`.usdz`, `.stl`, `.obj`, `.ply`, `.vtk`, `.vtp`, `.wrl`/`.vrml`. |
+| `-S`, `--gltfScale S` | Scale factor of glTF and HTML output (default 1: mm). |
+| `-p`, `--planeCutter OX,OY,OZ,NX,NY,NZ` | Cut the geometry with the plane through point O (mm) with normal N. Needs `-P`. |
+| `-P`, `--planeCutterOutput FILE` | Write the plane cut as VTK XML poly data (`.vtp`). |
+| `-v`, `--view` | Mesh the scene and report it. No window is opened: write the scene with `-o file.html` or open a mesh in ParaView or Blender instead. |
+
+The steps run in this order, whatever the order of the options: load,
+`-l`, `-e`, `-C`, `-s`, `-m`, then the reports (`-I`, `-a`, `-b`, `-c`,
+`-f`/`-F`, `-n`, `-d`), the plane cut, `-o` and `-v`. So `-o` writes the
+edited geometry.
+
+Exit status: 0 on success (overlaps found by `-c` included); 1 without
+`-i`; 2 for an error.
+
+**Differences from pyg4ometry:** `-s` takes a solid type and GDML
+attributes rather than Python constructor code; `-m`, `-f` and `-F` work,
+where pyg4ometry raises `NotImplementedError`; `-v` opens no window; and
+`--version` is new.
 
 ## Conventions
 
