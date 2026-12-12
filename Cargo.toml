@@ -1,6 +1,6 @@
 [package]
 name = "rsg4ometry"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "Geant4 geometry and GDML in pure Rust: read, check, convert (FLUKA, MCNP, STEP, ROOT, STL) and export detector geometry. A port of pyg4ometry."
 license = "MIT"
