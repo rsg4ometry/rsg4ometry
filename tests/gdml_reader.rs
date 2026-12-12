@@ -17,7 +17,10 @@ fn load_write(rel: &str) -> Option<Registry> {
     let (lo, hi) = analysis::lv_extent(&r, &world, true).unwrap().unwrap_or_else(|| panic!("{rel}: empty world"));
     assert!(lo.x <= hi.x && lo.y <= hi.y && lo.z <= hi.z, "{rel}: {lo:?} {hi:?}");
     let name = rel.replace('/', "_").replace(".gdml", "_processed.gdml");
-    let out = tmpdir(&format!("gdml_reader_{}", name.trim_end_matches(".gdml"))).join(name);
+    // a directory per test: several tests round-trip the same file, and
+    // in parallel they would write and read it at the same time
+    let test = std::thread::current().name().unwrap_or("main").replace("::", "_");
+    let out = tmpdir(&format!("gdml_reader_{test}_{}", name.trim_end_matches(".gdml"))).join(name);
     gdml::write_file(&r, &out).unwrap();
     let back = gdml::read_file(&out).unwrap_or_else(|e| panic!("{rel} (written): {e}"));
     let d = compare::registries_numerically(&r, &back, 1e-9);

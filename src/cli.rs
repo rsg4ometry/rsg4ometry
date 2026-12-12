@@ -29,16 +29,23 @@ usage: rsg4ometry -i FILE [options]
   -t, --translation X,Y,Z      translation (mm) of the clip box
   -d, --compare FILE           compare the geometry with another file
   -e, --append FILE            append the world of another file
-  -f, --feature N              feature extraction (not implemented)
+  -f, --feature PQ,C           feature extraction: edge loops with plane quality
+                               below PQ and circumference above C (mm)
+  -F, --featureExtractOutput FILE  write the features (.dat), all without -f
   -I, --info reg|tree|instances  registry summary, volume tree or instances
   -l, --logical NAME           use logical volume NAME as the world
-  -m, --material MAT           material substitution (not implemented)
+  -m, --material MAP           material substitution: {\"lv\":\"mat\",...} (quotes
+                               and braces optional), or MAT for the -x volume
   -n, --nullmesh               check for solids with null meshes
   -o, --output FILE            write: gdml, inp, gl/gltf/glb, html, usd/usda/usdz,
                                stl, obj, ply, vtk, vtp, wrl/vrml, step/stp, mcnp
   -p, --planeCutter O,N        plane through O (3) with normal N (3) to cut
   -P, --planeCutterOutput FILE output of the plane cut (VTK XML poly data)
-  -s, --solid TYPE,ARGS        solid substitution (not implemented)
+  -s, --solid TYPE,A=V,...     solid substitution for the -x volume: GDML type
+                               (box, tube, ...) or pyg4ometry class (Box, Tubs,
+                               ...) and GDML attributes, plus name, lunit and
+                               aunit; -r / -t place it relative to the
+                               volume's daughters (pyg4ometry replaceSolid)
   -x, --exchange NAME          logical volume for -s / -m
   -S, --gltfScale S            scale of glTF / HTML output
   -v, --view                   view the geometry (writes nothing: no window)
@@ -115,6 +122,7 @@ struct Options {
     compare: Option<String>,
     append: Option<String>,
     feature: Option<String>,
+    feature_output: Option<String>,
     info: Option<String>,
     logical: Option<String>,
     material: Option<String>,
@@ -158,6 +166,7 @@ fn parse(args: &[String]) -> Result<Options> {
             "-d" | "--compare" => o.compare = Some(value()?),
             "-e" | "--append" => o.append = Some(value()?),
             "-f" | "--feature" => o.feature = Some(value()?),
+            "-F" | "--featureExtractOutput" => o.feature_output = Some(value()?),
             "-I" | "--info" => o.info = Some(value()?),
             "-l" | "--logical" => o.logical = Some(value()?),
             "-m" | "--material" => o.material = Some(value()?),
@@ -297,6 +306,147 @@ fn write_output(reg: &Registry, out: &str, gltf_scale: f64) -> Result<()> {
     Ok(())
 }
 
+/// Build a solid from `TYPE,attr=value,...` (GDML attribute names; also
+/// `name`, `lunit`, `aunit`) and add it to `reg` under a free name.
+/// Returns the name.
+fn add_solid_from_spec(reg: &mut Registry, spec: &str, default_name: &str) -> Result<String> {
+    use crate::solid::{Solid, SolidKind};
+    let mut parts = spec.split(',').map(str::trim);
+    let ty = parts.next().unwrap_or_default();
+    // the GDML tag, by tag or pyg4ometry class name (any case)
+    let class = |t: &str| SolidKind::simple_from_gdml(t, &|_| None).map(|k| Solid::new("", k).type_name());
+    let tag = SolidKind::SIMPLE_TAGS
+        .iter()
+        .find(|t| t.eq_ignore_ascii_case(ty) || class(t).is_some_and(|c| c.eq_ignore_ascii_case(ty)))
+        .ok_or_else(|| {
+            let names: Vec<String> = SolidKind::SIMPLE_TAGS.iter().map(|t| format!("{t} ({})", class(t).unwrap_or("?"))).collect();
+            CliError::Usage(format!("--solid: unknown solid type `{ty}`; one of: {}", names.join(", ")))
+        })?;
+    let mut attrs: indexmap::IndexMap<String, String> = indexmap::IndexMap::new();
+    for kv in parts.filter(|p| !p.is_empty()) {
+        let (k, v) = kv.split_once('=').ok_or_else(|| CliError::Usage(format!("--solid: `{kv}` is not attribute=value")))?;
+        attrs.insert(k.trim().to_string(), v.trim().to_string());
+    }
+    let (mut name, lunit, aunit) = (attrs.shift_remove("name"), attrs.shift_remove("lunit"), attrs.shift_remove("aunit"));
+    // the attributes this type has: those the constructor asks for
+    let asked = std::cell::RefCell::new(Vec::new());
+    let kind = SolidKind::simple_from_gdml(tag, &|a| {
+        asked.borrow_mut().push(a.to_string());
+        attrs.get(a).cloned()
+    })
+    .expect("a simple solid tag");
+    let asked = asked.into_inner();
+    if let Some(k) = attrs.keys().find(|k| !asked.contains(k)) {
+        return Err(CliError::Usage(format!("--solid: {tag} has no attribute `{k}`; it has {}, name, lunit, aunit", asked.join(", "))));
+    }
+    let base = name.take().unwrap_or_else(|| default_name.to_string());
+    let mut name = base.clone();
+    let mut k = 1;
+    while reg.solids.contains_key(&name) {
+        name = format!("{base}_{k}");
+        k += 1;
+    }
+    let mut solid = Solid::new(&name, kind);
+    if let Some(l) = lunit {
+        solid.lunit = l;
+    }
+    if let Some(a) = aunit {
+        solid.aunit = a;
+    }
+    reg.add_solid(solid)?;
+    // check the values now (bad expressions, references) rather than at output
+    if let Err(e) = crate::mesh::Mesher::new(reg).solid(&name) {
+        reg.solids.shift_remove(&name);
+        return Err(CliError::Usage(format!("--solid: {e}")));
+    }
+    Ok(name)
+}
+
+/// The `(logical volume, material)` pairs of `-m`: `{"lv":"mat",...}`
+/// (quotes and braces optional) or a bare material for the `-x` volume.
+fn material_map(spec: &str, exchange: Option<&str>) -> Result<Vec<(String, String)>> {
+    let unquote = |s: &str| s.trim().trim_matches(|c| c == '"' || c == '\'').trim().to_string();
+    let body = spec.trim();
+    let braced = body.starts_with('{');
+    let body = body.trim_start_matches('{').trim_end_matches('}');
+    if !braced && !body.contains(':') {
+        let Some(lv) = exchange else {
+            return Err(CliError::Usage(format!("--material: give {{\"lv\":\"{}\"}} or the LV with -x", unquote(body))));
+        };
+        return Ok(vec![(lv.to_string(), unquote(body))]);
+    }
+    let pairs: Vec<(String, String)> = body
+        .split(',')
+        .filter(|p| !p.trim().is_empty())
+        .map(|p| {
+            p.split_once(':')
+                .map(|(lv, m)| (unquote(lv), unquote(m)))
+                .filter(|(lv, m)| !lv.is_empty() && !m.is_empty())
+                .ok_or_else(|| CliError::Usage(format!("--material: `{}` is not \"lv\":\"material\"", p.trim())))
+        })
+        .collect::<Result<_>>()?;
+    if pairs.is_empty() {
+        return Err(CliError::Usage("--material: no materials given".into()));
+    }
+    Ok(pairs)
+}
+
+/// A material of the registry, or a NIST material (`G4_Fe`, or `Fe` for
+/// it), added when first used. Returns its name.
+fn resolve_material(reg: &mut Registry, name: &str) -> Result<String> {
+    if reg.materials.contains_key(name) {
+        return Ok(name.to_string());
+    }
+    let nist = [name.to_string(), format!("G4_{name}")].into_iter().find(|n| n.starts_with("G4_") && crate::nist::lookup(n).is_some());
+    let Some(n) = nist else {
+        return Err(CliError::Usage(format!("--material: no material `{name}` in the geometry or NIST")));
+    };
+    reg.ensure_nist_material(&n);
+    Ok(n)
+}
+
+/// `-f` / `-F`: features (edge loops) of the meshed geometry below
+/// `world` (the world itself when it has no daughters).
+fn extract_features(reg: &Registry, world: &str, o: &Options) -> Result<()> {
+    use crate::features::{extract_mesh, ExtractOptions, FeatureData};
+    let selection = match &o.feature {
+        Some(s) => {
+            let v = numbers(s, 2, "--feature (planeQuality,circumference)")?;
+            Some((v[0], v[1]))
+        }
+        None => None,
+    };
+    let mut meshes = analysis::scene_meshes(reg, world, None, true, MeshOptions::default())?;
+    if meshes.is_empty() {
+        meshes = analysis::scene_meshes(reg, world, Some(0), false, MeshOptions::default())?;
+    }
+    let mut mesh = crate::mesh::Mesh::default();
+    for m in meshes {
+        let off = mesh.vertices.len();
+        mesh.vertices.extend(m.mesh.vertices);
+        mesh.triangles.extend(m.mesh.triangles.iter().map(|t| t.map(|i| i + off)));
+    }
+    let mut fd: FeatureData = extract_mesh(&mesh, &ExtractOptions::default());
+    if let Some((pq, c)) = selection {
+        fd.features.retain(|f| f.plane_quality < pq && f.circumference > c);
+        for (k, f) in fd.features.iter().enumerate() {
+            let (p, n) = (f.centre, f.plane.normal);
+            println!(
+                "feature {k}: centre ({:.6}, {:.6}, {:.6}) mm, normal ({:.6}, {:.6}, {:.6}), planeQuality {:.6e}, circumference {:.6} mm",
+                p.x, p.y, p.z, n.x, n.y, n.z, f.plane_quality, f.circumference
+            );
+        }
+        println!("{} feature(s) with planeQuality < {pq} and circumference > {c}", fd.features.len());
+    }
+    if let Some(out) = &o.feature_output {
+        fd.write_file(out)?;
+        if o.verbose {
+            println!("rsg4ometry> {} feature(s) written to {out}", fd.features.len());
+        }
+    }
+    Ok(())
+}
+
 fn print_tree(reg: &Registry, lv: &str, indent: usize, out: &mut String) {
     let Ok(ds) = reg.daughters(lv) else { return };
     for d in ds {
@@ -363,14 +513,30 @@ pub fn main(args: &[String]) -> Result<()> {
             println!("rsg4ometry> clipped to {size} at rotation {rotation:?} translation {translation:?}");
         }
     }
-    if o.material.is_some() {
-        return Err(CliError::NotImplemented("material substitution (-m)".into()));
+    if o.exchange.is_some() && o.solid.is_none() && o.material.is_none() {
+        return Err(CliError::Usage("-x is used with -s or -m".into()));
     }
-    if o.solid.is_some() {
-        return Err(CliError::NotImplemented("solid substitution (-s)".into()));
+    if let Some(spec) = &o.solid {
+        let Some(lv) = &o.exchange else {
+            return Err(CliError::Usage("must specify the LV with -x to exchange the solid in".into()));
+        };
+        reg.logical_volume(lv)?;
+        let name = add_solid_from_spec(&mut reg, spec, &format!("{lv}_solid"))?;
+        let rotation = vec3(&o.rotation, "--rotation")?;
+        let translation = vec3(&o.translation, "--translation")?;
+        reg.replace_solid(lv, &name, rotation, translation)?;
+        if o.verbose {
+            println!("rsg4ometry> solid of {lv} is now {name} ({})", reg.solid(&name)?.type_name());
+        }
     }
-    if o.feature.is_some() {
-        return Err(CliError::NotImplemented("feature extraction (-f)".into()));
+    if let Some(spec) = &o.material {
+        for (lv, mat) in material_map(spec, o.exchange.as_deref())? {
+            let mat = resolve_material(&mut reg, &mat)?;
+            reg.logical_volume_mut(&lv)?.material = mat.clone();
+            if o.verbose {
+                println!("rsg4ometry> material of {lv} is now {mat}");
+            }
+        }
     }
 
     let world = reg.world_volume()?.to_string();
@@ -416,6 +582,9 @@ pub fn main(args: &[String]) -> Result<()> {
             println!("{x}");
         }
         println!("{} overlap(s) found", ov.len());
+    }
+    if o.feature.is_some() || o.feature_output.is_some() {
+        extract_features(&reg, &world, &o)?;
     }
     if o.null_mesh {
         let m = crate::mesh::Mesher::new(&reg);

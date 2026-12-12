@@ -57,6 +57,22 @@ Every command accepts `.gdml`, `.inp` (FLUKA), `.mcnp`/`.i` (MCNP),
 `.step`/`.stp`, `.root` and `.stl` inputs. Use `--format` / `--to` to
 override the format chosen from the file extension.
 
+pyg4ometry's option-style command line works too (`rsg4ometry -h` lists
+every option):
+
+```
+rsg4ometry -i det.gdml -c                         # check overlaps
+rsg4ometry -i det.gdml -o det.gltf                # convert / export
+rsg4ometry -i det.gdml -s tube,rmax=10,z=50 -x target_lv -o new.gdml
+rsg4ometry -i det.gdml -m '{"target_lv":"G4_Fe"}' -o new.gdml
+rsg4ometry -i part.stl -f 0.1,300 -F features.dat # flat edge loops > 300 mm
+```
+
+`-s` takes a solid type (GDML `tube` or pyg4ometry `Tubs`) and GDML
+attributes, rather than pyg4ometry's Python constructor code. `-m` and
+`-f` / `-F` are implemented here; pyg4ometry raises `NotImplementedError`
+for them.
+
 ## Conventions
 
 * Internal units are CLHEP's: mm, ns, MeV and rad. Masses are returned in kg
@@ -120,11 +136,6 @@ without it. `RSG4OMETRY_TESTDATA` can point at another checkout.
 
 ## To do
 
-* Track down a possibly flaky test: one full `cargo test --release` run
-  reported a single failure that wasn't captured, and every run since has
-  passed. Run the suite in a loop and keep the output of any failure.
-* Finish the command-line tool: `-f/--feature`, `-m/--material` and
-  `-s/--solid` are accepted but report "not implemented".
 * Add a watertight check next to `Mesh::is_closed`, which rejects sealed
   meshes that have an edge shared by more than two faces (where two parts
   of a region touch along a line, as in the TCC2 examples' `XXRSOIL`).
