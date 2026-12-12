@@ -135,10 +135,3 @@ without it. `RSG4OMETRY_TESTDATA` can point at another checkout.
 * Some divisions (Trd, Para, Polycone, Polyhedra, Cons along rho) are meshed
   as the mother intersected with slabs or wedges, which can differ from
   Geant4's exact per-copy solids in unusual cases.
-
-## To do
-
-* Un-ignore the two slow TCC2 overlap tests in
-  `tests/convert_fluka_geant4_examples.rs`: make them faster, and have them
-  expect the overlaps the inputs really contain (2 in `tunnels_T4`, 43 in
-  `tunnels_3`) rather than none.
