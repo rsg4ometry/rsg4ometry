@@ -20,6 +20,13 @@ uses [semantic versioning](https://semver.org/).
   `rsg4ometry::VERSION`.
 - `homepage` in the package metadata, pointing to the web site.
 
+### Changed
+
+- `rsg4ometry -i FILE -c` exits with status 1 when it finds overlaps, like
+  the `check` subcommand, so scripts and CI can test for them. The other
+  steps, such as `-o`, still run first. pyg4ometry, and rsg4ometry before
+  this change, exit with 0.
+
 ## [0.1.1] - 2026-12-11
 
 The first release on [crates.io](https://crates.io/crates/rsg4ometry). There

@@ -24,7 +24,7 @@ usage: rsg4ometry -i FILE [options]
   -i, --file FILE              input file (gdml, inp, mcnp, stl, step/stp, root)
   -a, --analysis               geometry information
   -b, --bounding               bounding box of the world volume
-  -c, --checkoverlaps          check for overlaps
+  -c, --checkoverlaps          check for overlaps (exit status 1 if any)
   -C, --clip X,Y,Z             clip the geometry to a box (full lengths, mm)
   -r, --rotation X,Y,Z         rotation (Tait-Bryan, rad) of the clip box
   -t, --translation X,Y,Z      translation (mm) of the clip box
@@ -72,7 +72,9 @@ rsg4ometry is a Rust port of pyg4ometry. Please cite pyg4ometry:
 pub enum CliError {
     /// Help was asked for (`-h`); the text is [`USAGE`].
     Help,
-    /// Stop with this exit code (no input: 1, citation or version: 0).
+    /// Stop with this exit code: 0 after the citation or version; 1 without
+    /// an input, or when `-c` found overlaps (after every other step has
+    /// run).
     Exit(i32),
     /// Bad or inconsistent options.
     Usage(String),
@@ -461,7 +463,8 @@ fn print_tree(reg: &Registry, lv: &str, indent: usize, out: &mut String) {
 }
 
 /// Run the command line; `args` excludes the program name. Output goes
-/// to standard output.
+/// to standard output. Returns [`CliError::Exit`] with 1 when `-c` finds
+/// overlaps, after every other step has run.
 pub fn main(args: &[String]) -> Result<()> {
     let o = parse(args)?;
     if o.version {
@@ -583,12 +586,16 @@ pub fn main(args: &[String]) -> Result<()> {
         let (lo, hi) = analysis::extent(&reg, &world, true)?;
         println!("extent of {world}: min ({}, {}, {}) mm, max ({}, {}, {}) mm", lo.x, lo.y, lo.z, hi.x, hi.y, hi.z);
     }
+    // overlaps fail the run, like the `check` subcommand, but only once
+    // every other step (output included) is done
+    let mut overlaps_found = false;
     if o.check_overlaps {
         let ov = analysis::check_overlaps(&reg, &world, true, &OverlapOptions::default())?;
         for x in &ov {
             println!("{x}");
         }
         println!("{} overlap(s) found", ov.len());
+        overlaps_found = !ov.is_empty();
     }
     if o.feature.is_some() || o.feature_output.is_some() {
         extract_features(&reg, &world, &o)?;
@@ -642,6 +649,9 @@ pub fn main(args: &[String]) -> Result<()> {
     if o.view {
         let s = Scene::from_registry(&reg, &world, &SceneOptions::default())?;
         println!("rsg4ometry> no viewer window: {} meshes (write them with -o file.html)", s.meshes.len());
+    }
+    if overlaps_found {
+        return Err(CliError::Exit(1));
     }
     Ok(())
 }

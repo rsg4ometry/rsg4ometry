@@ -143,6 +143,24 @@ fn cli_checkoverlaps_long() {
     }
 }
 
+/// Overlaps fail the run with exit status 1, as the `check` subcommand
+/// does (pyg4ometry exits with 0), but only after the other steps: the
+/// output is still written.
+#[test]
+fn cli_checkoverlaps_found() {
+    let Some(par02) = data("gdml/Par02/Par02FullDetector.gdml") else { return };
+    let out = tmpdir("cli_checkoverlaps_found").join("par02.gdml");
+    let args: Vec<String> = vec!["-i".into(), par02.clone(), "-c".into(), "-o".into(), out.to_string_lossy().into_owned()];
+    let r = run(&args);
+    assert!(matches!(r, Err(CliError::Exit(1))), "{r:?}");
+    assert!(out.exists(), "-o still writes when -c finds overlaps");
+
+    // the installed tool's exit status
+    let st = std::process::Command::new(env!("CARGO_BIN_EXE_rsg4ometry")).args(["-i", &par02, "-c"]).output().unwrap();
+    assert_eq!(st.status.code(), Some(1), "{st:?}");
+    assert!(String::from_utf8_lossy(&st.stdout).contains("2 overlap(s) found"), "{st:?}");
+}
+
 #[test]
 fn cli_clip_short() {
     let Some(vk) = data("gdml/CompoundExamples/bdsim/vkickers.gdml") else { return };

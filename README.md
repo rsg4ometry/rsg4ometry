@@ -177,7 +177,7 @@ Numbers can be expressions, such as `0,pi/6,0`.
 | `-a`, `--analysis` | Contents summary, number of placed volumes and the world's mass. |
 | `-I`, `--info reg\|tree\|instances` | Contents summary (`reg`), volume tree (`tree`) or number of placements of each logical volume (`instances`). |
 | `-b`, `--bounding` | Bounding box of the world, in mm. |
-| `-c`, `--checkoverlaps` | Check for overlaps, protrusions and coplanar surfaces, recursively. |
+| `-c`, `--checkoverlaps` | Check for overlaps, protrusions and coplanar surfaces, recursively. If any are found, the exit status is 1, once every other step has run. |
 | `-n`, `--nullmesh` | List solids that mesh to nothing or cannot be meshed. |
 | `-d`, `--compare FILE` | Compare the geometry with another file: names, solids, shapes (extent, volume, area), placements, copy numbers and materials, daughter by daughter. Prints the differences and their count. |
 | `-f`, `--feature PQ,C` | Feature extraction: print the edge loops of the meshed geometry that are flat (plane quality below `PQ`) and longer than `C` mm, such as flanges and end faces. |
@@ -198,12 +198,13 @@ The steps run in this order, whatever the order of the options: load,
 `-f`/`-F`, `-n`, `-d`), the plane cut, `-o` and `-v`. So `-o` writes the
 edited geometry.
 
-Exit status: 0 on success (overlaps found by `-c` included); 1 without
-`-i`; 2 for an error.
+Exit status: 0 on success; 1 if `-c` finds overlaps (the other steps,
+`-o` included, still run), or without `-i`; 2 for an error.
 
 **Differences from pyg4ometry:** `-s` takes a solid type and GDML
 attributes rather than Python constructor code; `-m`, `-f` and `-F` work,
-where pyg4ometry raises `NotImplementedError`; `-v` opens no window; and
+where pyg4ometry raises `NotImplementedError`; `-c` exits with 1 when it
+finds overlaps, where pyg4ometry exits with 0; `-v` opens no window; and
 `--version` is new.
 
 ## Conventions
