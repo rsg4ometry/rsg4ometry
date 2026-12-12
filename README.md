@@ -138,9 +138,6 @@ without it. `RSG4OMETRY_TESTDATA` can point at another checkout.
 
 ## To do
 
-* Add a watertight check next to `Mesh::is_closed`, which rejects sealed
-  meshes that have an edge shared by more than two faces (where two parts
-  of a region touch along a line, as in the TCC2 examples' `XXRSOIL`).
 * Un-ignore the two slow TCC2 overlap tests in
   `tests/convert_fluka_geant4_examples.rs`: make them faster, and have them
   expect the overlaps the inputs really contain (2 in `tunnels_T4`, 43 in

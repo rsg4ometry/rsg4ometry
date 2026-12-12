@@ -69,7 +69,7 @@ impl Mesh {
             }
         }
         m.repair_t_junctions();
-        if !m.is_closed() {
+        if !m.is_watertight() {
             m.close_cracks((1e-10 * scale).max(1e-4));
         }
         m
@@ -354,7 +354,8 @@ impl Mesh {
     }
 
     /// Check that every edge is shared by exactly two triangles with
-    /// opposite orientation (closed, consistently oriented surface).
+    /// opposite orientation (closed, consistently oriented, 2-manifold
+    /// surface). Stricter than [`Mesh::is_watertight`].
     pub fn is_closed(&self) -> bool {
         let mut edges: HashMap<(usize, usize), i32> = HashMap::new();
         for t in &self.triangles {
@@ -364,6 +365,22 @@ impl Mesh {
             }
         }
         edges.iter().all(|(&(a, b), &n)| n == 1 && edges.get(&(b, a)) == Some(&1))
+    }
+
+    /// Check that the surface has no gaps: every edge is used as many
+    /// times in one direction as in the other, so it encloses a volume
+    /// and [`Mesh::contains`] and [`Mesh::volume`] are exact. Unlike
+    /// [`Mesh::is_closed`] an edge may be shared by more than two
+    /// triangles, as where two parts of a region touch along a line (a
+    /// non-manifold edge).
+    pub fn is_watertight(&self) -> bool {
+        let mut edges: HashMap<(usize, usize), i32> = HashMap::new();
+        for t in &self.triangles {
+            for k in 0..3 {
+                *edges.entry((t[k], t[(k + 1) % 3])).or_insert(0) += 1;
+            }
+        }
+        edges.iter().all(|(&(a, b), &n)| edges.get(&(b, a)) == Some(&n))
     }
 
     /// Summary of the mesh's validity and size (pyg4ometry / pycgal
@@ -385,6 +402,7 @@ impl Mesh {
         MeshInfo {
             null: self.triangles.is_empty(),
             closed: self.is_closed(),
+            watertight: self.is_watertight(),
             triangle: true,
             outward: volume > 0.0,
             self_intersect: self.self_intersects(),
@@ -594,7 +612,10 @@ impl Mesh {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeshInfo {
     pub null: bool,
+    /// Every edge shared by exactly two triangles ([`Mesh::is_closed`]).
     pub closed: bool,
+    /// No gaps, non-manifold edges allowed ([`Mesh::is_watertight`]).
+    pub watertight: bool,
     pub triangle: bool,
     pub outward: bool,
     pub self_intersect: bool,
@@ -754,16 +775,6 @@ mod crack_tests {
     use super::*;
     use crate::math::v3;
 
-    fn balanced(m: &Mesh) -> bool {
-        let mut e: HashMap<(usize, usize), i32> = HashMap::new();
-        for t in &m.triangles {
-            for k in 0..3 {
-                *e.entry((t[k], t[(k + 1) % 3])).or_insert(0) += 1;
-            }
-        }
-        e.iter().all(|((a, b), n)| e.get(&(*b, *a)) == Some(n))
-    }
-
     /// A 1 m cube far from the origin whose top face ends 5 nm short
     /// of its sides (as BSP booleans leave where planes meet at a shallow
     /// angle): beyond the vertex welding, within the crack closing.
@@ -782,10 +793,40 @@ mod crack_tests {
             vec![c(0.0, 0.0, 1.0) + d, c(1.0, 0.0, 1.0) - d, c(1.0, 1.0, 1.0) - d, c(0.0, 1.0, 1.0) + d],
         ]);
         let m = Mesh::from_csg(&cube);
-        assert!(m.is_closed() && balanced(&m));
+        assert!(m.is_closed() && m.is_watertight());
         assert!((m.volume() - 1.0e9).abs() < 1.0);
         // a real opening (a missing face) is left open
         let open = Csg { polygons: cube.polygons[..5].to_vec() };
-        assert!(!Mesh::from_csg(&open).is_closed());
+        let open = Mesh::from_csg(&open);
+        assert!(!open.is_closed() && !open.is_watertight());
+    }
+
+    /// Two cubes sharing an edge: no gaps, so watertight (inside, volume
+    /// and point tests are right), but the shared edge has four triangles,
+    /// so not closed in the 2-manifold sense.
+    #[test]
+    fn watertight_allows_non_manifold_edges() {
+        let cube = |o: Vec3| {
+            let c = |x: f64, y: f64, z: f64| o + v3(x, y, z);
+            Csg::from_loops(vec![
+                vec![c(0.0, 0.0, 0.0), c(0.0, 0.0, 1.0), c(0.0, 1.0, 1.0), c(0.0, 1.0, 0.0)],
+                vec![c(1.0, 0.0, 0.0), c(1.0, 1.0, 0.0), c(1.0, 1.0, 1.0), c(1.0, 0.0, 1.0)],
+                vec![c(0.0, 0.0, 0.0), c(1.0, 0.0, 0.0), c(1.0, 0.0, 1.0), c(0.0, 0.0, 1.0)],
+                vec![c(0.0, 1.0, 0.0), c(0.0, 1.0, 1.0), c(1.0, 1.0, 1.0), c(1.0, 1.0, 0.0)],
+                vec![c(0.0, 0.0, 0.0), c(0.0, 1.0, 0.0), c(1.0, 1.0, 0.0), c(1.0, 0.0, 0.0)],
+                vec![c(0.0, 0.0, 1.0), c(1.0, 0.0, 1.0), c(1.0, 1.0, 1.0), c(0.0, 1.0, 1.0)],
+            ])
+        };
+        let one = Mesh::from_csg(&cube(v3(0.0, 0.0, 0.0)));
+        assert!(one.is_closed() && one.is_watertight());
+        // the second cube touches the first along the edge x = 1, y = 1
+        let mut two = one.clone();
+        two.append(&Mesh::from_csg(&cube(v3(1.0, 1.0, 0.0))));
+        let two = Mesh::from_csg(&two.to_csg());
+        assert!(two.is_watertight() && !two.is_closed());
+        assert!((two.volume() - 2.0).abs() < 1e-12);
+        assert!(two.contains(v3(0.5, 0.5, 0.5)) && two.contains(v3(1.5, 1.5, 0.5)) && !two.contains(v3(1.5, 0.5, 0.5)));
+        let info = two.info();
+        assert!(info.watertight && !info.closed);
     }
 }

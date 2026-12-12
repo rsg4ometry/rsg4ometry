@@ -101,7 +101,7 @@ fn fluka2geant4_example_overlaps_tunnels_t4_genuine_only() {
 /// transforms, T-junction repair tearing across nm slivers), and
 /// booleans leaked through the cracks: XXRT85A1 and XXRTMA, disjoint in
 /// FLUKA, intersected in 1.3e9 mm3. Every region mesh is now watertight
-/// (each directed edge matched by its reverse) and the leak is gone.
+/// and the leak is gone.
 #[test]
 fn fluka2geant4_example_region_meshes_watertight_tunnels_t4() {
     let Some(g) = convert_example(EXAMPLES[1]) else { return };
@@ -112,14 +112,11 @@ fn fluka2geant4_example_region_meshes_watertight_tunnels_t4() {
     for p in placed.iter().filter(|p| p.depth == 1) {
         let c = p.mesh(&m).unwrap();
         let me = mesh::Mesh::from_csg(&c);
-        let mut e = std::collections::HashMap::new();
-        for t in &me.triangles {
-            for k in 0..3 {
-                *e.entry((t[k], t[(k + 1) % 3])).or_insert(0i32) += 1;
-            }
+        assert!(me.is_watertight(), "{} is not watertight", p.path);
+        // the soil's parts touch along lines: watertight, not 2-manifold
+        if p.path.ends_with("/XXRSOIL_pv") {
+            assert!(!me.is_closed());
         }
-        let unmatched = e.iter().filter(|((a, b), n)| e.get(&(*b, *a)) != Some(n)).count();
-        assert_eq!(unmatched, 0, "{} has {unmatched} unmatched edges", p.path);
         csg.insert(p.path.rsplit('/').next().unwrap().to_string(), c);
     }
     let v = csg["XXRT85A1_pv"].intersect(&csg["XXRTMA_pv"]).volume();
