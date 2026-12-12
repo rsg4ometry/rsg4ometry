@@ -34,6 +34,9 @@ The command-line tool:
 cargo install rsg4ometry
 ```
 
+or download a prebuilt binary for Linux, macOS or Windows from the
+[releases](https://github.com/rsg4ometry/rsg4ometry/releases).
+
 ## Features
 
 | pyg4ometry | rsg4ometry |
