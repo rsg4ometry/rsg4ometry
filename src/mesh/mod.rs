@@ -33,7 +33,10 @@ impl Mesh {
             .iter()
             .flat_map(|p| p.vertices.iter())
             .fold(1.0f64, |a, v| a.max(v.x.abs()).max(v.y.abs()).max(v.z.abs()));
-        let tol = 1e-12 * scale;
+        // the BSP booleans treat points within EPSILON of a plane as on
+        // it, so a vertex they compute twice (along two paths, where
+        // planes meet at a shallow angle) can differ by about that much
+        let tol = (1e-12 * scale).max(csg::EPSILON);
         let cell = 4.0 * tol;
         let mut map: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
         let mut idx = |m: &mut Mesh, v: Vec3| -> usize {
@@ -66,6 +69,9 @@ impl Mesh {
             }
         }
         m.repair_t_junctions();
+        if !m.is_closed() {
+            m.close_cracks((1e-10 * scale).max(1e-4));
+        }
         m
     }
 
@@ -75,7 +81,139 @@ impl Mesh {
     /// changing its shape.
     pub fn repair_t_junctions(&mut self) {
         let scale = self.vertices.iter().fold(0.0f64, |a, v| a.max(v.x.abs()).max(v.y.abs()).max(v.z.abs())).max(1.0);
-        let eps = 1e-9 * scale;
+        // well above the rounding of BSP split points (~1e-16 x scale)
+        // and their coplanarity tolerance, but below real features: FLUKA conversions leave slivers down to a
+        // few nm (length safety, rounded rotations), which a looser
+        // tolerance mistakes for T-junctions (and so tears the surface)
+        let eps = (1e-13 * scale).max(csg::EPSILON);
+        self.repair_t_junctions_within(eps);
+    }
+
+    /// Close the cracks BSP booleans leave where planes meet at a shallow
+    /// angle: there the booleans' coplanarity tolerance (EPSILON) moves
+    /// the shared edge sideways by up to EPSILON / sin(angle), so the two
+    /// faces end on edges a few nm apart. Only vertices of open edges (the
+    /// crack's boundary) move: those within `delta` of each other merge,
+    /// then T-junctions within `delta` are split. A closed surface is
+    /// unchanged.
+    pub fn close_cracks(&mut self, delta: f64) {
+        for _ in 0..4 {
+            let mut edges: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
+            for t in &self.triangles {
+                for k in 0..3 {
+                    edges.insert((t[k], t[(k + 1) % 3]));
+                }
+            }
+            let mut boundary: Vec<usize> = edges.iter().filter(|(a, b)| !edges.contains(&(*b, *a))).flat_map(|&(a, b)| [a, b]).collect();
+            if boundary.is_empty() {
+                return;
+            }
+            boundary.sort_unstable();
+            boundary.dedup();
+            // merge boundary vertices within delta (into the first found)
+            let mut target: Vec<usize> = (0..self.vertices.len()).collect();
+            let cell = 2.0 * delta;
+            let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+            let key = |v: Vec3| ((v.x / cell).floor() as i64, (v.y / cell).floor() as i64, (v.z / cell).floor() as i64);
+            let mut merged = false;
+            for &i in &boundary {
+                let v = self.vertices[i];
+                let k = key(v);
+                let mut found = None;
+                'search: for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        for dz in -1..=1 {
+                            if let Some(ids) = grid.get(&(k.0 + dx, k.1 + dy, k.2 + dz)) {
+                                if let Some(&j) = ids.iter().find(|&&j| (self.vertices[j] - v).length() <= delta) {
+                                    found = Some(j);
+                                    break 'search;
+                                }
+                            }
+                        }
+                    }
+                }
+                match found {
+                    Some(j) => {
+                        target[i] = j;
+                        merged = true;
+                    }
+                    None => grid.entry(k).or_default().push(i),
+                }
+            }
+            if merged {
+                for t in &mut self.triangles {
+                    for i in t.iter_mut() {
+                        *i = target[*i];
+                    }
+                }
+                self.triangles.retain(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2]);
+            }
+            let before = self.triangles.len();
+            self.repair_t_junctions_within(delta);
+            if !merged && self.triangles.len() == before {
+                break;
+            }
+        }
+        self.fill_sliver_holes(1e-3);
+    }
+
+    /// Fill the holes left as slivers (loops of open edges whose mean
+    /// width, area / perimeter, is below `width`) with a fan of triangles.
+    /// Real openings are far wider and are left alone.
+    fn fill_sliver_holes(&mut self, width: f64) {
+        let mut count: HashMap<(usize, usize), i32> = HashMap::new();
+        for t in &self.triangles {
+            for k in 0..3 {
+                *count.entry((t[k], t[(k + 1) % 3])).or_insert(0) += 1;
+            }
+        }
+        // directed edges in excess of their reverse: the holes' rims,
+        // which the filling must traverse the other way round
+        let mut next: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (&(a, b), &n) in &count {
+            for _ in 0..(n - count.get(&(b, a)).copied().unwrap_or(0)).max(0) {
+                next.entry(a).or_default().push(b);
+            }
+        }
+        let mut starts: Vec<usize> = next.keys().copied().collect();
+        starts.sort_unstable();
+        for s in starts {
+            while next.get(&s).is_some_and(|v| !v.is_empty()) {
+                // follow the rim from s until it returns
+                let mut lp = vec![s];
+                let mut cur = s;
+                let closed = loop {
+                    let Some(n) = next.get_mut(&cur).and_then(|v| v.pop()) else { break false };
+                    if n == s {
+                        break true;
+                    }
+                    if lp.len() > 64 || lp.contains(&n) {
+                        break false;
+                    }
+                    lp.push(n);
+                    cur = n;
+                };
+                if !closed || lp.len() < 3 {
+                    continue;
+                }
+                let pts: Vec<Vec3> = lp.iter().map(|&i| self.vertices[i]).collect();
+                let mut area2 = Vec3::ZERO;
+                let mut perimeter = 0.0;
+                for i in 0..pts.len() {
+                    let j = (i + 1) % pts.len();
+                    area2 += (pts[i] - pts[0]).cross(pts[j] - pts[0]);
+                    perimeter += (pts[j] - pts[i]).length();
+                }
+                if 0.5 * area2.length() <= width * perimeter {
+                    for k in 1..lp.len() - 1 {
+                        self.triangles.push([lp[0], lp[k + 1], lp[k]]);
+                    }
+                }
+            }
+        }
+    }
+
+    fn repair_t_junctions_within(&mut self, eps: f64) {
         // vertices sorted by x, to find the candidates of an edge quickly
         let mut by_x: Vec<usize> = (0..self.vertices.len()).collect();
         by_x.sort_by(|&i, &j| self.vertices[i].x.total_cmp(&self.vertices[j].x));
@@ -85,6 +223,14 @@ impl Mesh {
             for (ti, t) in self.triangles.iter().enumerate() {
                 for k in 0..3 {
                     edges.insert((t[k], t[(k + 1) % 3]), ti);
+                }
+            }
+            // open edges by vertex
+            let mut open_at: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+            for &(a, b) in edges.keys() {
+                if !edges.contains_key(&(b, a)) {
+                    open_at.entry(a).or_default().push((a, b));
+                    open_at.entry(b).or_default().push((a, b));
                 }
             }
             // triangle -> (edge index in triangle, sorted interior vertices)
@@ -118,6 +264,26 @@ impl Mesh {
                 }
                 if !on.is_empty() {
                     on.sort_by(|x, y| x.0.total_cmp(&y.0));
+                    // At a genuine T-junction the vertex ends an open edge
+                    // of the other side, along this edge and the other way
+                    // round. Requiring that keeps a vertex that is merely
+                    // close (across a sliver thinner than `eps`, all its
+                    // edges paired) from tearing the surface.
+                    let on_line = |w: usize| {
+                        let p = self.vertices[w];
+                        let t = (p - pa).dot(d) / l2;
+                        (pa + d * t - p).length() <= eps
+                    };
+                    let genuine = |v: usize| {
+                        open_at.get(&v).is_some_and(|es| es.iter().any(|&(x, y)| {
+                            let w = if x == v { y } else { x };
+                            on_line(w) && (self.vertices[y] - self.vertices[x]).dot(d) < 0.0
+                        }))
+                    };
+                    on.retain(|&(_, v)| genuine(v));
+                    if on.is_empty() {
+                        continue;
+                    }
                     let tri = self.triangles[ti];
                     let k = (0..3).find(|&k| tri[k] == a && tri[(k + 1) % 3] == b).unwrap();
                     splits.insert(ti, (k, on.into_iter().map(|x| x.1).collect()));
@@ -580,5 +746,46 @@ pub fn write_meshes(path: impl AsRef<Path>, meshes: &[LabelledMesh]) -> Result<(
         "ply" => write_ply(&mut w, meshes),
         "vtk" => write_vtk(&mut w, meshes),
         _ => Err(Error::Unsupported(format!("mesh format `.{ext}`"))),
+    }
+}
+
+#[cfg(test)]
+mod crack_tests {
+    use super::*;
+    use crate::math::v3;
+
+    fn balanced(m: &Mesh) -> bool {
+        let mut e: HashMap<(usize, usize), i32> = HashMap::new();
+        for t in &m.triangles {
+            for k in 0..3 {
+                *e.entry((t[k], t[(k + 1) % 3])).or_insert(0) += 1;
+            }
+        }
+        e.iter().all(|((a, b), n)| e.get(&(*b, *a)) == Some(n))
+    }
+
+    /// A 1 m cube far from the origin whose top face ends 5 nm short
+    /// of its sides (as BSP booleans leave where planes meet at a shallow
+    /// angle): beyond the vertex welding, within the crack closing.
+    #[test]
+    fn closes_cracks_between_faces() {
+        let o = v3(-3.0e4, 5.0e3, 6.0e5);
+        let s = 1000.0;
+        let c = |x: f64, y: f64, z: f64| o + v3(x, y, z) * s;
+        let d = v3(5.0e-6, 0.0, 0.0);
+        let cube = Csg::from_loops(vec![
+            vec![c(0.0, 0.0, 0.0), c(0.0, 0.0, 1.0), c(0.0, 1.0, 1.0), c(0.0, 1.0, 0.0)],
+            vec![c(1.0, 0.0, 0.0), c(1.0, 1.0, 0.0), c(1.0, 1.0, 1.0), c(1.0, 0.0, 1.0)],
+            vec![c(0.0, 0.0, 0.0), c(1.0, 0.0, 0.0), c(1.0, 0.0, 1.0), c(0.0, 0.0, 1.0)],
+            vec![c(0.0, 1.0, 0.0), c(0.0, 1.0, 1.0), c(1.0, 1.0, 1.0), c(1.0, 1.0, 0.0)],
+            vec![c(0.0, 0.0, 0.0), c(0.0, 1.0, 0.0), c(1.0, 1.0, 0.0), c(1.0, 0.0, 0.0)],
+            vec![c(0.0, 0.0, 1.0) + d, c(1.0, 0.0, 1.0) - d, c(1.0, 1.0, 1.0) - d, c(0.0, 1.0, 1.0) + d],
+        ]);
+        let m = Mesh::from_csg(&cube);
+        assert!(m.is_closed() && balanced(&m));
+        assert!((m.volume() - 1.0e9).abs() < 1.0);
+        // a real opening (a missing face) is left open
+        let open = Csg { polygons: cube.polygons[..5].to_vec() };
+        assert!(!Mesh::from_csg(&open).is_closed());
     }
 }

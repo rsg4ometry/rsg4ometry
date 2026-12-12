@@ -550,8 +550,16 @@ impl Csg {
     }
 
     /// Apply an affine transform (reflections flip the winding).
+    ///
+    /// Each polygon's plane is mapped exactly (normal by the inverse
+    /// transpose, through the image of a point on the plane) rather than
+    /// refitted to the moved vertices: for a sliver (such as the thin
+    /// gaps left by the length safety of FLUKA conversions) a refitted
+    /// normal can be off by 1e-7 rad, and the plane, used as a BSP
+    /// splitter, then misclassifies geometry metres away.
     pub fn transformed(&self, t: &Affine) -> Csg {
         let flip = t.is_reflection();
+        let normal_map = (t.m.det().abs() > 1e-300).then(|| t.m.inverse().transpose());
         let polygons = self
             .polygons
             .iter()
@@ -560,7 +568,16 @@ impl Csg {
                 if flip {
                     v.reverse();
                 }
-                Polygon::new(v)
+                let mut q = Polygon::new(v)?;
+                if let Some(nm) = &normal_map {
+                    let n = *nm * p.plane.normal;
+                    let l = n.length();
+                    if l > 0.0 && l.is_finite() {
+                        let n = n / l;
+                        q.plane = Plane { normal: n, w: n.dot(t.apply(p.plane.normal * p.plane.w)) };
+                    }
+                }
+                Some(q)
             })
             .collect();
         Csg { polygons }
@@ -593,7 +610,7 @@ impl Csg {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::math::v3;
+    use crate::math::{v3, Mat3};
 
     /// Axis-aligned box from `lo` to `hi` (outward faces).
     pub(crate) fn cuboid(lo: Vec3, hi: Vec3) -> Csg {
@@ -606,6 +623,24 @@ mod tests {
             vec![c(false, false, false), c(false, true, false), c(true, true, false), c(true, false, false)],
             vec![c(false, false, true), c(true, false, true), c(true, true, true), c(false, true, true)],
         ])
+    }
+
+    /// Transforming keeps a polygon's plane exact: refitted to the moved
+    /// vertices, the plane of a sliver tilts, and as a BSP splitter it
+    /// then misclassifies geometry far away (phantom overlaps of FLUKA
+    /// regions).
+    #[test]
+    fn transformed_keeps_sliver_planes_exact() {
+        // 2 nm x 60 m sliver in the plane z = 0 (normal +z)
+        let sliver = Csg::from_loops(vec![vec![v3(0.0, 0.0, 0.0), v3(6.0e4, 0.0, 0.0), v3(6.0e4, 2.0e-6, 0.0), v3(0.0, 2.0e-6, 0.0)]]);
+        let t = Affine { m: Mat3::rot_z(0.3) * Mat3::rot_x(0.011), t: v3(-3.5e4, 5.7e3, 6.5e5) };
+        let p = &sliver.transformed(&t).polygons[0];
+        let n = (t.m * v3(0.0, 0.0, 1.0)).normalized();
+        assert!((p.plane.normal - n).length() < 1e-14, "{:?}", p.plane.normal - n);
+        assert!((p.plane.w - n.dot(t.t)).abs() < 1e-9);
+        // a point 50 km along the plane stays on it
+        let far = t.apply(v3(5.0e7, 1.0e-6, 0.0));
+        assert!((p.plane.normal.dot(far) - p.plane.w).abs() < EPSILON);
     }
 
     #[test]
