@@ -2,7 +2,9 @@
 
 [![CI](https://github.com/rsg4ometry/rsg4ometry/actions/workflows/ci.yml/badge.svg)](https://github.com/rsg4ometry/rsg4ometry/actions/workflows/ci.yml)
 
-**[rsg4ometry.github.io/rsg4ometry](https://rsg4ometry.github.io/rsg4ometry/)**
+**[rsg4ometry.github.io/rsg4ometry](https://rsg4ometry.github.io/rsg4ometry/)** ·
+example: **[GDML Viewer](https://rsg4ometry.github.io/gdml-viewer/)**, a 3D
+viewer for GDML files built on this package
 
 A pure-Rust toolkit for Geant4 geometry and GDML, modelled on
 [pyg4ometry](https://github.com/g4edge/pyg4ometry). It needs no Python,

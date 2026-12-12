@@ -174,6 +174,20 @@ h2 { font-size: clamp(26px, 3vw, 36px); letter-spacing: -.025em; line-height: 1.
 .code .o { color: #7f8b98; }
 .code .c { color: #5d6875; }
 
+.showcase {
+  display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap;
+  padding: 32px 36px; border: 1px solid var(--line); border-radius: 18px; color: var(--text);
+  background:
+    radial-gradient(600px 240px at 0% 0%, rgba(255, 138, 61, .14), transparent 70%),
+    radial-gradient(600px 240px at 100% 100%, rgba(76, 201, 240, .14), transparent 70%),
+    var(--card);
+  transition: border-color .15s;
+}
+.showcase:hover { text-decoration: none; border-color: #3a4757; }
+.showcase h2 { margin: 4px 0 8px; }
+.showcase p { margin: 0; color: var(--muted); max-width: 40em; }
+.eyebrow { font: 600 12px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+
 .install { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
 .install h3 { margin-top: 0; }
 .install .snippet { margin-bottom: 20px; max-width: none; }
