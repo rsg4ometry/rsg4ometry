@@ -26,6 +26,8 @@ uses [semantic versioning](https://semver.org/).
   the `check` subcommand, so scripts and CI can test for them. The other
   steps, such as `-o`, still run first. pyg4ometry, and rsg4ometry before
   this change, exit with 0.
+- `rsg4ometry tree --depth N` shows N levels below the world. It showed
+  N + 1 before, so `--depth 0` now shows the world alone.
 
 ## [0.1.1] - 2026-12-11
 

@@ -76,6 +76,33 @@ fn cli_version_binary() {
     assert!(out.stderr.is_empty(), "{out:?}");
 }
 
+/// `tree --depth N` shows N levels below the world (0: the world alone).
+/// lht.gdml is 4 levels deep.
+#[test]
+fn tree_depth() {
+    let Some(lht) = data("gdml/ChargeExchangeMC/lht.gdml") else { return };
+    let tree = |depth: Option<usize>| {
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_rsg4ometry"));
+        c.args(["tree", &lht]);
+        if let Some(d) = depth {
+            c.args(["--depth", &d.to_string()]);
+        }
+        let out = c.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    // deepest level shown: two spaces of indent per level
+    let deepest = |t: &str| t.lines().map(|l| (l.len() - l.trim_start().len()) / 2).max().unwrap();
+    let all = tree(None);
+    assert_eq!(deepest(&all), 4);
+    assert_eq!(tree(Some(0)).lines().count(), 1);
+    for n in 1..=4 {
+        assert_eq!(deepest(&tree(Some(n))), n, "--depth {n}");
+    }
+    assert_eq!(tree(Some(4)), all);
+    assert_eq!(tree(Some(5)), all);
+}
+
 #[test]
 fn cli_no_input() {
     let args: Vec<String> = vec![];

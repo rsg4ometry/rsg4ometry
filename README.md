@@ -124,7 +124,7 @@ Options of the subcommands:
 |---|---|---|
 | `--format FORMAT` | all | Input format, instead of the extension: `gdml`, `fluka`, `mcnp`, `step`, `root` or `stl`. |
 | `--volume LV` | `check`, `mass`, `extent`, `convert` | Logical volume to work on instead of the world. `convert` uses it for FLUKA and MCNP output only. |
-| `--depth N` | `tree` | Limit the depth: 0 shows the world's daughters only, and each step adds one level. |
+| `--depth N` | `tree` | Show N levels below the world: 1 shows its daughters, 0 the world alone. |
 | `--no-recursive` | `check` | Check only the daughters of the volume itself, not their daughters. |
 | `--nslice N`, `--nstack N` | `check`, `mass`, `convert` | Mesh resolution of curved solids (default 16 and 16). |
 | `--to FORMAT` | `convert` | Output format, instead of the extension: `gdml`, `fluka`, `mcnp` or `step`. Meshes always take their format from the extension. |

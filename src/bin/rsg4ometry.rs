@@ -107,7 +107,7 @@ fn mesh_opts(args: &[String]) -> MeshOptions {
 }
 
 fn print_tree(reg: &Registry, name: &str, indent: usize, max: usize) {
-    if indent > max {
+    if indent >= max {
         return;
     }
     let Ok(ds) = reg.daughters(name) else { return };
