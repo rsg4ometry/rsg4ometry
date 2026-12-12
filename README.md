@@ -134,14 +134,20 @@ for them.
 * ROOT: the TGeo files of the test data reproduce the volumes and extents of
   the corresponding GDML files (`tests/root.rs`).
 
-The web site is `site/`: `python3 site/build.py OUT TAG` builds it (after
-`cargo build --release`, with the test data). The Pages workflow publishes
-it from main after each release.
-
 The pyg4ometry test data (`g4edge/testdata`, about 24 MB) is the `testdata`
 git submodule. Fetch it with `git submodule update --init` (or clone with
 `--recurse-submodules`) to run the data-driven tests. They are skipped
 without it. `RSG4OMETRY_TESTDATA` can point at another checkout.
+
+## Contributing
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) for how
+to build, test and send changes, and [CHANGELOG.md](CHANGELOG.md) for the
+changes in each release.
+
+The web site is `site/`: `python3 site/build.py OUT TAG` builds it (after
+`cargo build --release`, with the test data). The Pages workflow publishes
+it from main after each release.
 
 ## Not implemented (vs pyg4ometry)
 
