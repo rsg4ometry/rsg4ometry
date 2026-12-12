@@ -117,3 +117,20 @@ without it. `RSG4OMETRY_TESTDATA` can point at another checkout.
 * Some divisions (Trd, Para, Polycone, Polyhedra, Cons along rho) are meshed
   as the mother intersected with slabs or wedges, which can differ from
   Geant4's exact per-copy solids in unusual cases.
+
+## To do
+
+* Track down a possibly flaky test: one full `cargo test --release` run
+  reported a single failure that wasn't captured, and every run since has
+  passed. Run the suite in a loop and keep the output of any failure.
+* Finish the command-line tool: `-f/--feature`, `-m/--material` and
+  `-s/--solid` are accepted but report "not implemented".
+* Add a watertight check next to `Mesh::is_closed`, which rejects sealed
+  meshes that have an edge shared by more than two faces (where two parts
+  of a region touch along a line, as in the TCC2 examples' `XXRSOIL`).
+* Set up CI (for example a GitHub Actions workflow running
+  `cargo test --release` with the test data submodule).
+* Un-ignore the two slow TCC2 overlap tests in
+  `tests/convert_fluka_geant4_examples.rs`: make them faster, and have them
+  expect the overlaps the inputs really contain (2 in `tunnels_T4`, 43 in
+  `tunnels_3`) rather than none.
