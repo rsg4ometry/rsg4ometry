@@ -20,6 +20,7 @@ pub const USAGE: &str = "\
 usage: rsg4ometry -i FILE [options]
 
   -h, --help                   show this help and exit
+      --version                print the version and exit
   -i, --file FILE              input file (gdml, inp, mcnp, stl, step/stp, root)
   -a, --analysis               geometry information
   -b, --bounding               bounding box of the world volume
@@ -71,7 +72,7 @@ rsg4ometry is a Rust port of pyg4ometry. Please cite pyg4ometry:
 pub enum CliError {
     /// Help was asked for (`-h`); the text is [`USAGE`].
     Help,
-    /// Stop with this exit code (no input: 1, citation: 0).
+    /// Stop with this exit code (no input: 1, citation or version: 0).
     Exit(i32),
     /// Bad or inconsistent options.
     Usage(String),
@@ -136,6 +137,7 @@ struct Options {
     view: bool,
     verbose: bool,
     citation: bool,
+    version: bool,
 }
 
 fn parse(args: &[String]) -> Result<Options> {
@@ -180,6 +182,7 @@ fn parse(args: &[String]) -> Result<Options> {
             "-v" | "--view" => o.view = true,
             "-V" | "--verbose" => o.verbose = true,
             "-z" | "--citation" => o.citation = true,
+            "--version" => o.version = true,
             _ => return Err(CliError::Usage(format!("unknown option `{a}` (-h for help)"))),
         }
         i += 1;
@@ -461,6 +464,10 @@ fn print_tree(reg: &Registry, lv: &str, indent: usize, out: &mut String) {
 /// to standard output.
 pub fn main(args: &[String]) -> Result<()> {
     let o = parse(args)?;
+    if o.version {
+        println!("rsg4ometry {}", crate::VERSION);
+        return Err(CliError::Exit(0));
+    }
     if o.citation {
         print!("{CITATION}");
         return Err(CliError::Exit(0));

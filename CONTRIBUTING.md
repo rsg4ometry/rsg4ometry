@@ -7,8 +7,8 @@ test cases are all welcome.
 
 Open an [issue](https://github.com/rsg4ometry/rsg4ometry/issues) with:
 
-- the rsg4ometry version (from your `Cargo.toml` or the release you
-  downloaded) and your platform;
+- the rsg4ometry version (`rsg4ometry --version`, or from your
+  `Cargo.toml`) and your platform;
 - the command or code you ran, and what happened instead of what you
   expected;
 - the geometry file, if you can share it. A small file that shows the

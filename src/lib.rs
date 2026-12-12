@@ -58,6 +58,9 @@ pub mod units;
 pub mod visualisation;
 pub mod volume;
 
+/// The version of this crate, as in its `Cargo.toml` (e.g. `"0.1.2"`).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub use define::{Define, Placement, VecRef, Vector};
 pub use error::{Error, Result};
 pub use expr::Expr;

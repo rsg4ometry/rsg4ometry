@@ -16,6 +16,8 @@ uses [semantic versioning](https://semver.org/).
   of an example detector. It is rebuilt from `main` after each release.
 - Links to the [GDML Viewer](https://rsg4ometry.github.io/gdml-viewer/), a
   3D viewer for GDML files built on rsg4ometry.
+- `rsg4ometry --version` prints the version, and the library has
+  `rsg4ometry::VERSION`.
 - `homepage` in the package metadata, pointing to the web site.
 
 ## [0.1.1] - 2026-12-11

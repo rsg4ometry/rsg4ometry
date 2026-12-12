@@ -11,6 +11,7 @@ rsg4ometry - GDML geometry toolkit
 
 USAGE:
   rsg4ometry -i <in> [options]   (pyg4ometry-style options, see -h)
+  rsg4ometry --version
   rsg4ometry info     <in>
   rsg4ometry check    <in> [--volume LV] [--no-recursive] [--nslice N]
   rsg4ometry convert  <in> <out> [--with-world] [--nslice N] [--nstack N] [--volume LV] [--to FORMAT]

@@ -59,6 +59,24 @@ fn cli_help_long() {
 }
 
 #[test]
+fn cli_version() {
+    let args: Vec<String> = vec!["--version".to_string()];
+    let r = run(&args);
+    assert!(matches!(r, Err(CliError::Exit(0))), "{r:?}");
+    assert_eq!(rsg4ometry::VERSION, env!("CARGO_PKG_VERSION"));
+}
+
+/// What the installed tool prints: the version from Cargo.toml, on
+/// standard output, and success.
+#[test]
+fn cli_version_binary() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_rsg4ometry")).arg("--version").output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), format!("rsg4ometry {}\n", env!("CARGO_PKG_VERSION")));
+    assert!(out.stderr.is_empty(), "{out:?}");
+}
+
+#[test]
 fn cli_no_input() {
     let args: Vec<String> = vec![];
     let r = run(&args);
