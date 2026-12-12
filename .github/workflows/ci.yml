@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# a newer push to the same branch or pull request supersedes a running check
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # the build has no warnings: keep it that way
+  RUSTFLAGS: -D warnings
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # the pyg4ometry test data (g4edge/testdata), shallow
+          submodules: true
+
+      # the data-driven tests skip themselves without the test data, which
+      # would pass while testing little: fail instead
+      - name: Check the test data
+        run: test -f testdata/data/gdml/001_box.gdml
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release --all-targets --locked
+
+      - name: Test
+        run: cargo test --release --no-fail-fast --locked

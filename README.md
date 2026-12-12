@@ -1,5 +1,7 @@
 # rsg4ometry
 
+[![CI](https://github.com/rsg4ometry/rsg4ometry/actions/workflows/ci.yml/badge.svg)](https://github.com/rsg4ometry/rsg4ometry/actions/workflows/ci.yml)
+
 A pure-Rust toolkit for Geant4 geometry and GDML, modelled on
 [pyg4ometry](https://github.com/g4edge/pyg4ometry). It needs no Python,
 Geant4, CGAL, OpenCascade, ROOT or VTK. Its dependencies are `roxmltree`,
@@ -139,8 +141,6 @@ without it. `RSG4OMETRY_TESTDATA` can point at another checkout.
 * Add a watertight check next to `Mesh::is_closed`, which rejects sealed
   meshes that have an edge shared by more than two faces (where two parts
   of a region touch along a line, as in the TCC2 examples' `XXRSOIL`).
-* Set up CI (for example a GitHub Actions workflow running
-  `cargo test --release` with the test data submodule).
 * Un-ignore the two slow TCC2 overlap tests in
   `tests/convert_fluka_geant4_examples.rs`: make them faster, and have them
   expect the overlaps the inputs really contain (2 in `tunnels_T4`, 43 in
