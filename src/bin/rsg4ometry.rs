@@ -24,7 +24,7 @@ INPUT formats (by extension, or --format FORMAT):
   root (.root, TGeo)   stl (.stl)
 OUTPUT formats of `convert` (by extension, or --to FORMAT):
   gdml   fluka (.inp)   mcnp (.mcnp, .i)   step (faceted, .step, .stp)
-  meshes: .stl .obj .ply .vtk
+  meshes: stl obj ply vtk (.stl .obj .ply .vtk)
 OPTIONS for STEP input:
   --material NAME   material of all bodies (default G4_Galactic)
   --tolerance MM    chord tolerance of the tessellation (default 0.05)
@@ -43,7 +43,9 @@ fn ext_format(path: &str) -> &'static str {
         "step" | "stp" => "step",
         "root" => "root",
         "stl" => "stl",
-        "obj" | "ply" | "vtk" => "mesh",
+        "obj" => "obj",
+        "ply" => "ply",
+        "vtk" => "vtk",
         _ => "gdml",
     }
 }
@@ -187,9 +189,13 @@ fn run(args: &[String]) -> Result<bool> {
                     }
                 }
                 "step" => rsg4ometry::step::write_file(&reg, out, mesh_opts(args))?,
-                "stl" | "mesh" => {
+                "stl" | "obj" | "ply" | "vtk" | "mesh" => {
                     let skip_world = !args.iter().any(|a| a == "--with-world");
-                    let m = convert::registry_to_mesh_file(&reg, out, skip_world, mesh_opts(args))?;
+                    // `mesh`: the format of the extension
+                    let m = match rsg4ometry::mesh::MeshFormat::from_name(&to) {
+                        Some(f) => convert::registry_to_mesh_file_as(&reg, out, f, skip_world, mesh_opts(args))?,
+                        None => convert::registry_to_mesh_file(&reg, out, skip_world, mesh_opts(args))?,
+                    };
                     println!("wrote {} meshes to {out}", m.len());
                 }
                 "root" => return Err(rsg4ometry::Error::Unsupported("writing ROOT files".into())),

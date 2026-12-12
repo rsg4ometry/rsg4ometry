@@ -93,8 +93,18 @@ pub fn stl_to_registry(path: impl AsRef<Path>, name: &str, material: &str, margi
 /// Mesh every volume below the world and write them to a mesh file
 /// (`.stl`, `.obj`, `.ply`, `.vtk`).
 pub fn registry_to_mesh_file(reg: &Registry, path: impl AsRef<Path>, skip_world: bool, opts: MeshOptions) -> Result<Vec<LabelledMesh>> {
+    let path = path.as_ref();
+    let Some(format) = crate::mesh::MeshFormat::from_path(path) else {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        return Err(crate::Error::Unsupported(format!("mesh format `.{ext}`")));
+    };
+    registry_to_mesh_file_as(reg, path, format, skip_world, opts)
+}
+
+/// [`registry_to_mesh_file`] in `format`, whatever the path's extension.
+pub fn registry_to_mesh_file_as(reg: &Registry, path: impl AsRef<Path>, format: crate::mesh::MeshFormat, skip_world: bool, opts: MeshOptions) -> Result<Vec<LabelledMesh>> {
     let meshes = analysis::scene_meshes(reg, reg.world_volume()?, None, skip_world, opts)?;
-    crate::mesh::write_meshes(path, &meshes)?;
+    crate::mesh::write_meshes_as(path, format, &meshes)?;
     Ok(meshes)
 }
 

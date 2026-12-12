@@ -103,6 +103,38 @@ fn tree_depth() {
     assert_eq!(tree(Some(5)), all);
 }
 
+/// `convert --to` chooses the mesh format whatever the extension; without
+/// it the extension does, and an unknown one writes nothing.
+#[test]
+fn convert_to_mesh_formats() {
+    let Some(box_) = data("gdml/001_box.gdml") else { return };
+    let dir = tmpdir("convert_to_mesh_formats");
+    let convert = |out: &std::path::Path, to: Option<&str>| {
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_rsg4ometry"));
+        c.args(["convert", &box_, &out.to_string_lossy()]);
+        if let Some(t) = to {
+            c.args(["--to", t]);
+        }
+        c.output().unwrap()
+    };
+    for (to, start) in [("stl", "solid rsg4ometry"), ("obj", "# rsg4ometry"), ("ply", "ply\n"), ("vtk", "# vtk DataFile")] {
+        let out = dir.join(format!("{to}.dat"));
+        let r = convert(&out, Some(to));
+        assert!(r.status.success(), "--to {to}: {r:?}");
+        let text = std::fs::read_to_string(&out).unwrap();
+        assert!(text.starts_with(start), "--to {to}: {}", &text[..text.len().min(40)]);
+    }
+    // the extension alone
+    let out = dir.join("box.ply");
+    assert!(convert(&out, None).status.success());
+    assert!(std::fs::read_to_string(&out).unwrap().starts_with("ply\n"));
+    // `--to mesh` is the extension's format: `.dat` is none
+    let out = dir.join("mesh.dat");
+    let r = convert(&out, Some("mesh"));
+    assert_eq!(r.status.code(), Some(2), "{r:?}");
+    assert!(!out.exists(), "no empty file is left behind");
+}
+
 #[test]
 fn cli_no_input() {
     let args: Vec<String> = vec![];

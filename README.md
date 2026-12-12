@@ -127,7 +127,7 @@ Options of the subcommands:
 | `--depth N` | `tree` | Show N levels below the world: 1 shows its daughters, 0 the world alone. |
 | `--no-recursive` | `check` | Check only the daughters of the volume itself, not their daughters. |
 | `--nslice N`, `--nstack N` | `check`, `mass`, `convert` | Mesh resolution of curved solids (default 16 and 16). |
-| `--to FORMAT` | `convert` | Output format, instead of the extension: `gdml`, `fluka`, `mcnp` or `step`. Meshes always take their format from the extension. |
+| `--to FORMAT` | `convert` | Output format, instead of the extension: `gdml`, `fluka`, `mcnp`, `step`, `stl`, `obj`, `ply` or `vtk`. |
 | `--with-world` | `convert` | Include the world volume in mesh output (`.stl`, `.obj`, `.ply`, `.vtk`). |
 | `--material NAME` | STEP input | Material of all bodies (default `G4_Galactic`). |
 | `--tolerance MM` | STEP input | Chord tolerance of the tessellation, in mm (default 0.05). |

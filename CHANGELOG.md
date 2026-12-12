@@ -18,6 +18,10 @@ uses [semantic versioning](https://semver.org/).
   3D viewer for GDML files built on rsg4ometry.
 - `rsg4ometry --version` prints the version, and the library has
   `rsg4ometry::VERSION`.
+- `rsg4ometry convert --to` takes the mesh formats `stl`, `obj`, `ply` and
+  `vtk`, so mesh files no longer need the matching extension. The library
+  has `mesh::MeshFormat`, `mesh::write_meshes_as` and
+  `convert::registry_to_mesh_file_as` for the same.
 - `homepage` in the package metadata, pointing to the web site.
 
 ### Changed
@@ -28,6 +32,11 @@ uses [semantic versioning](https://semver.org/).
   this change, exit with 0.
 - `rsg4ometry tree --depth N` shows N levels below the world. It showed
   N + 1 before, so `--depth 0` now shows the world alone.
+
+### Fixed
+
+- Writing a mesh to a file with an unknown extension no longer leaves an
+  empty file behind.
 
 ## [0.1.1] - 2026-12-11
 

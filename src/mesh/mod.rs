@@ -749,24 +749,78 @@ pub fn write_vtk<W: Write>(w: &mut W, meshes: &[LabelledMesh]) -> Result<()> {
     Ok(())
 }
 
+/// File format of [`write_meshes_as`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MeshFormat {
+    /// ASCII STL: all meshes as one solid.
+    Stl,
+    /// Wavefront OBJ, one group per mesh.
+    Obj,
+    /// ASCII PLY.
+    Ply,
+    /// Legacy VTK poly data.
+    Vtk,
+}
+
+impl MeshFormat {
+    /// The format named `stl`, `obj`, `ply` or `vtk` (any case).
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.to_ascii_lowercase().as_str() {
+            "stl" => Some(Self::Stl),
+            "obj" => Some(Self::Obj),
+            "ply" => Some(Self::Ply),
+            "vtk" => Some(Self::Vtk),
+            _ => None,
+        }
+    }
+
+    /// The format of a path's extension (`.stl`, `.obj`, `.ply`, `.vtk`).
+    pub fn from_path(path: impl AsRef<Path>) -> Option<Self> {
+        Self::from_name(path.as_ref().extension()?.to_str()?)
+    }
+}
+
 /// Write labelled meshes to a file; the format is chosen from the
 /// extension (`.stl`, `.obj`, `.ply`, `.vtk`).
 pub fn write_meshes(path: impl AsRef<Path>, meshes: &[LabelledMesh]) -> Result<()> {
     let path = path.as_ref();
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let Some(format) = MeshFormat::from_path(path) else {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        return Err(Error::Unsupported(format!("mesh format `.{ext}`")));
+    };
+    write_meshes_as(path, format, meshes)
+}
+
+/// Write labelled meshes to a file in `format`, whatever its extension.
+pub fn write_meshes_as(path: impl AsRef<Path>, format: MeshFormat, meshes: &[LabelledMesh]) -> Result<()> {
     let mut w = BufWriter::new(std::fs::File::create(path)?);
-    match ext.as_str() {
-        "stl" => {
+    match format {
+        MeshFormat::Stl => {
             let mut all = Mesh::default();
             for m in meshes {
                 all.append(&m.mesh);
             }
             all.write_stl_ascii(&mut w, "rsg4ometry")
         }
-        "obj" => write_obj(&mut w, meshes),
-        "ply" => write_ply(&mut w, meshes),
-        "vtk" => write_vtk(&mut w, meshes),
-        _ => Err(Error::Unsupported(format!("mesh format `.{ext}`"))),
+        MeshFormat::Obj => write_obj(&mut w, meshes),
+        MeshFormat::Ply => write_ply(&mut w, meshes),
+        MeshFormat::Vtk => write_vtk(&mut w, meshes),
+    }
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+
+    #[test]
+    fn mesh_format_names_and_extensions() {
+        assert_eq!(MeshFormat::from_name("STL"), Some(MeshFormat::Stl));
+        assert_eq!(MeshFormat::from_name("vtk"), Some(MeshFormat::Vtk));
+        assert_eq!(MeshFormat::from_name("gdml"), None);
+        assert_eq!(MeshFormat::from_path("a/b.Obj"), Some(MeshFormat::Obj));
+        assert_eq!(MeshFormat::from_path("c.ply"), Some(MeshFormat::Ply));
+        assert_eq!(MeshFormat::from_path("noext"), None);
+        assert_eq!(MeshFormat::from_path("d.dat"), None);
     }
 }
 
