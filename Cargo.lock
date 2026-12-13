@@ -167,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "rsg4ometry"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "indexmap",
  "lz4_flex",
@@ -180,7 +180,7 @@ dependencies = [
 
 [[package]]
 name = "rsg4ometry-wasm"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "js-sys",
  "rsg4ometry",

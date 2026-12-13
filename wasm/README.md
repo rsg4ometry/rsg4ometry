@@ -11,7 +11,7 @@ network.
 
 The npm package isn't published. The Rust crate goes to crates.io as
 `rsg4ometry-wasm`, with the same version as rsg4ometry and released with
-it, starting with the first release after 0.1.2. Build the npm package with
+it, starting with 0.1.3. Build the npm package with
 [wasm-pack](https://github.com/wasm-bindgen/wasm-pack) from a checkout of the
 repository:
 

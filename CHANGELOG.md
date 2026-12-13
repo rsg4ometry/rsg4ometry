@@ -6,6 +6,8 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-12
+
 ### Added
 
 - WebAssembly bindings for JavaScript, in `wasm/`, built with wasm-pack.
@@ -112,7 +114,8 @@ Converted FLUKA geometry gets watertight region meshes, and the overlap
 checker reports exactly the real overlaps of the TCC2 tunnel examples (43
 and 2), each confirmed against the FLUKA regions.
 
-[Unreleased]: https://github.com/rsg4ometry/rsg4ometry/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/rsg4ometry/rsg4ometry/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/rsg4ometry/rsg4ometry/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/rsg4ometry/rsg4ometry/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/rsg4ometry/rsg4ometry/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/rsg4ometry/rsg4ometry/releases/tag/v0.1.0
