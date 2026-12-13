@@ -165,14 +165,20 @@ cutToggle.addEventListener("change", () => {
   }
 });
 
+// the canvas's own size, not the stage's: on narrow screens the caption
+// sits under the canvas, inside the stage, and the stage's aspect would
+// squash the view. setSize(..., false) leaves the CSS size alone, so
+// watching the canvas cannot loop.
 function resize() {
-  const { width, height } = stage.getBoundingClientRect();
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (!width || !height) return;
   renderer.setSize(width, height, false);
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
   frame();
 }
-new ResizeObserver(resize).observe(stage);
+new ResizeObserver(resize).observe(canvas);
 resize();
 
 // draw only while the view is on screen
