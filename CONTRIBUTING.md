@@ -47,15 +47,15 @@ request. Before you open a pull request, check that these pass locally:
 ```
 RUSTFLAGS="-D warnings" cargo build --release --all-targets --locked
 RUSTFLAGS="-D warnings" cargo test --release --locked
-cargo package --locked
+cargo package --workspace --locked
 ```
 
 - **No warnings.** CI builds with `-D warnings`.
 - **`--locked`.** If you add or update a dependency, commit the updated
   `Cargo.lock`.
-- **The package must build on its own.** `cargo package` checks what
-  crates.io would receive, which has no test data, no `site/` and no
-  `wasm/`.
+- **The packages must build on their own.** `cargo package --workspace`
+  checks what crates.io would receive for both crates. The rsg4ometry
+  package has no test data, no `site/` and no `wasm/`.
 
 The WebAssembly bindings (`wasm/`) are tested in Node.js. You need
 [wasm-pack](https://github.com/wasm-bindgen/wasm-pack) and the
@@ -116,23 +116,39 @@ the page are made by the tool itself.
 
 ## Releasing (maintainers)
 
+The workspace has two crates, rsg4ometry and rsg4ometry-wasm, with one
+version. It is set in `[workspace.package]` in the top-level `Cargo.toml`,
+and rsg4ometry-wasm depends on exactly that version of rsg4ometry
+(`[workspace.dependencies]`, same file). Change the two together: cargo
+refuses to build if they differ. A release publishes both crates.
+
+Publishing needs a crates.io API token with the `publish-new` and
+`publish-update` scopes. It is stored as the `CARGO_REGISTRY_TOKEN` secret
+of the repository (Settings, Secrets and variables, Actions).
+
 1. Move the "Unreleased" entries in `CHANGELOG.md` under the new version
    and date, and update the comparison links at the bottom.
-2. Make sure the version in `Cargo.toml` is the one being released, commit,
-   push to `main`, and wait for CI to pass.
-3. Publish to crates.io: `cargo publish --locked`. A published version can
-   be yanked, but it can never be deleted or uploaded again.
-4. Tag the published commit and push the tag:
+2. Make sure the version in `Cargo.toml` is the one being released, in both
+   places. Commit, push to `main`, and wait for CI to pass.
+3. Tag the commit and push the tag:
 
    ```
-   git tag -a v0.1.2 -m "rsg4ometry 0.1.2"
-   git push origin v0.1.2
+   git tag -a v0.1.3 -m "rsg4ometry 0.1.3"
+   git push origin v0.1.3
    ```
 
-   The release workflow checks that the tag matches `Cargo.toml`, builds
-   the binaries and attaches them to the GitHub release. If you have
-   already written the release, it keeps your notes; otherwise it creates
-   one with notes generated from the commits. It then rebuilds the web site
-   from `main`.
-5. Bump the version in `Cargo.toml` and `wasm/Cargo.toml` (and
-   `Cargo.lock`) to the next patch release, ready for the next change.
+   The release workflow checks that the tag matches the version and builds
+   the binaries. When every build has succeeded, it does the following:
+   - It publishes both crates to crates.io in one `cargo publish`,
+     rsg4ometry first. A published version can be yanked, but never
+     deleted or uploaded again.
+   - It attaches the builds to the GitHub release. If you have already
+     written the release, it keeps your notes; otherwise it creates one
+     with notes generated from the commits.
+   - It rebuilds the web site from `main`.
+
+   If a step fails, re-run the workflow (from the Actions tab, or with
+   the tag as input). Crates already on crates.io are skipped.
+4. Bump the version in `Cargo.toml`, in both places, to the next patch
+   release, ready for the next change. Commit it with the updated
+   `Cargo.lock`.

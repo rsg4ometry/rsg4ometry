@@ -45,9 +45,10 @@ jobs:
       - name: Test
         run: cargo test --release --no-fail-fast --locked
 
-      # what crates.io would get: the package builds on its own
+      # what crates.io would get: the packages build on their own
+      # (rsg4ometry-wasm against this rsg4ometry, not the published one)
       - name: Package
-        run: cargo package --locked
+        run: cargo package --workspace --locked
 
   wasm:
     name: WebAssembly

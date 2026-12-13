@@ -1,9 +1,11 @@
 name: Release
 
 # Pushing a version tag (v0.1.2, ...) builds the command-line tool for
-# Linux, macOS and Windows and attaches the archives to the tag's GitHub
-# release, creating the release if there is none. Run it by hand to attach
-# builds to a tag that already exists.
+# Linux, macOS and Windows. Once every build has succeeded, it publishes
+# the crates (rsg4ometry and rsg4ometry-wasm) to crates.io, attaches the
+# archives to the tag's GitHub release (creating the release if there is
+# none), and rebuilds the web site. Run it by hand for a tag that already
+# exists: crates already on crates.io are skipped.
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+*']
@@ -30,10 +32,10 @@ jobs:
           ref: ${{ env.TAG }}
 
       # a tag that does not match the package version would publish builds
-      # that report the wrong version
+      # that report the wrong version (the crates share the version)
       - name: Tag matches Cargo.toml
         run: |
-          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "rsg4ometry") | .version')
           if [ "$TAG" != "v$version" ]; then
             echo "::error::tag $TAG does not match the version in Cargo.toml ($version)"
             exit 1
@@ -106,9 +108,49 @@ jobs:
             ${{ env.ARCHIVE }}.sha256
           if-no-files-found: error
 
+  crates:
+    name: Publish to crates.io
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # every crate of the workspace at this tag that crates.io does not
+      # have yet, in one cargo publish, which uploads them in dependency
+      # order (rsg4ometry before rsg4ometry-wasm). Publishing is permanent:
+      # a version can be yanked but never replaced.
+      - name: Publish the crates
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          publish=()
+          for crate in $(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.publish != []) | .name + "@" + .version'); do
+            name=${crate%@*} version=${crate#*@}
+            status=$(curl -s -o /dev/null -w '%{http_code}' -A "rsg4ometry release workflow (https://github.com/rsg4ometry/rsg4ometry)" \
+              "https://crates.io/api/v1/crates/$name/$version")
+            case $status in
+              200) echo "$name $version is on crates.io already" ;;
+              404) publish+=(-p "$name") ;;
+              *) echo "::error::crates.io answered $status about $name $version"; exit 1 ;;
+            esac
+          done
+          if [ ${#publish[@]} -eq 0 ]; then
+            exit 0
+          fi
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "::error::set the CARGO_REGISTRY_TOKEN secret to a crates.io token with the publish-new and publish-update scopes"
+            exit 1
+          fi
+          cargo publish --locked "${publish[@]}"
+
   release:
     name: Publish the builds
-    needs: build
+    needs: crates
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -1,22 +1,23 @@
 [package]
 name = "rsg4ometry-wasm"
-version = "0.1.2"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 description = "WebAssembly bindings of rsg4ometry (Geant4 geometry and GDML) for JavaScript, built with wasm-pack."
-license = "MIT"
-repository = "https://github.com/rsg4ometry/rsg4ometry"
-homepage = "https://rsg4ometry.github.io/rsg4ometry/"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 readme = "README.md"
 keywords = ["geant4", "gdml", "geometry", "wasm", "physics"]
 categories = ["science", "simulation", "wasm"]
-# built with wasm-pack into an npm package, not published to crates.io
-publish = false
+
+[package.metadata.docs.rs]
+targets = ["wasm32-unknown-unknown"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-rsg4ometry = { path = ".." }
+rsg4ometry.workspace = true
 js-sys = "0.3.92"
 serde = { version = "1.0.228", features = ["derive"] }
 serde-wasm-bindgen = "0.6.5"

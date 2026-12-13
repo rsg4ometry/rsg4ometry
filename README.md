@@ -264,8 +264,9 @@ The web site is `site/`: `python3 site/build.py OUT TAG` builds it (after
 `cargo build --release`, with the test data). The Pages workflow publishes
 it from main after each release.
 
-The WebAssembly bindings are `wasm/`, a separate crate in the workspace
-that isn't published to crates.io: see [wasm/README.md](wasm/README.md).
+The WebAssembly bindings are `wasm/`, the second crate of the workspace,
+`rsg4ometry-wasm`. It has the same version as rsg4ometry and is released
+with it: see [wasm/README.md](wasm/README.md).
 
 ## Not implemented (vs pyg4ometry)
 

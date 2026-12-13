@@ -22,6 +22,13 @@ uses [semantic versioning](https://semver.org/).
   - `visualisation::Scene::encode` and `Scene::FORMATS`;
   - `mesh::write_meshes_to`.
 
+### Changed
+
+- The two crates, rsg4ometry and rsg4ometry-wasm, share one version, set in
+  the workspace. A version tag now publishes both to crates.io from the
+  release workflow, after the binaries build, instead of
+  `cargo publish` by hand.
+
 ## [0.1.2] - 2026-12-12
 
 ### Added
