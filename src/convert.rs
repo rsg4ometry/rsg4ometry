@@ -69,9 +69,17 @@ pub fn create_tessellated_solid(reg: &mut Registry, name: &str, polygons: &[Vec<
 /// volume `name` of `material`, placed in a box world with `margin` mm of
 /// clearance. The STL is assumed to be in mm.
 pub fn stl_to_registry(path: impl AsRef<Path>, name: &str, material: &str, margin: f64) -> Result<Registry> {
-    let mesh = Mesh::read_stl_file(path)?;
+    mesh_to_registry(&Mesh::read_stl_file(path)?, name, material, margin)
+}
+
+/// [`stl_to_registry`] from the contents of an STL file (ASCII or binary).
+pub fn stl_bytes_to_registry(data: &[u8], name: &str, material: &str, margin: f64) -> Result<Registry> {
+    mesh_to_registry(&Mesh::read_stl(data)?, name, material, margin)
+}
+
+fn mesh_to_registry(mesh: &Mesh, name: &str, material: &str, margin: f64) -> Result<Registry> {
     let mut reg = Registry::new();
-    let solid = mesh_to_tessellated(&mut reg, &mesh, &format!("{name}_solid"))?;
+    let solid = mesh_to_tessellated(&mut reg, mesh, &format!("{name}_solid"))?;
     if !reg.materials.contains_key(material) {
         reg.add_material(Material::nist(material))?;
     }
@@ -106,6 +114,56 @@ pub fn registry_to_mesh_file_as(reg: &Registry, path: impl AsRef<Path>, format: 
     let meshes = analysis::scene_meshes(reg, reg.world_volume()?, None, skip_world, opts)?;
     crate::mesh::write_meshes_as(path, format, &meshes)?;
     Ok(meshes)
+}
+
+/// The input formats of [`registry_from_bytes`], by file extension.
+pub const INPUT_FORMATS: &[&str] = &["gdml", "xml", "inp", "mcnp", "i", "stl", "step", "stp", "root"];
+
+/// The output formats of [`registry_to_bytes`], by file extension.
+pub const OUTPUT_FORMATS: &[&str] = &[
+    "gdml", "inp", "mcnp", "step", "stp", "gltf", "gl", "glb", "html", "htm", "usd", "usda", "usdz", "obj", "ply", "vtk", "vtp", "wrl",
+    "vrml", "stl",
+];
+
+/// Read a geometry from the contents of a file in `format`, one of
+/// [`INPUT_FORMATS`] (any case): GDML, FLUKA (`inp`), MCNP (`mcnp`, `i`),
+/// STL, STEP (`step`, `stp`) or ROOT. FLUKA, MCNP, STEP and ROOT are
+/// converted with default options, and the conversion warnings are
+/// returned with the registry. An STL mesh becomes a tessellated solid
+/// called `name` of `G4_Galactic`, in a box world.
+///
+/// Nothing is read from the file system: GDML `<file>` references and
+/// external entities fail to resolve.
+pub fn registry_from_bytes(format: &str, data: &[u8], name: &str) -> Result<Converted<Registry>> {
+    let text = || std::str::from_utf8(data).map_err(|e| crate::Error::Invalid(format!("{format} input is not UTF-8 text: {e}")));
+    let plain = |model| Converted { model, warnings: Vec::new() };
+    Ok(match format.to_ascii_lowercase().as_str() {
+        "gdml" | "xml" => plain(crate::gdml::read_str(text()?, Path::new(""))?),
+        "inp" => crate::fluka::to_geant4(&crate::fluka::read_str(text()?)?, &Default::default())?,
+        "mcnp" | "i" => crate::mcnp::to_geant4(&crate::mcnp::read_str(text()?)?, &Default::default())?,
+        "stl" => plain(stl_bytes_to_registry(data, name, "G4_Galactic", 10.0)?),
+        "step" | "stp" => crate::step::read_str(text()?, &Default::default())?,
+        "root" => crate::root::to_registry(&crate::root::io::RootFile::from_bytes(data.to_vec())?, &Default::default())?,
+        _ => return Err(crate::Error::Unsupported(format!("input format `{format}`"))),
+    })
+}
+
+/// The geometry as the bytes of a file in `format`, one of
+/// [`OUTPUT_FORMATS`] (any case). GDML, FLUKA, MCNP and STEP describe the
+/// registry; the other formats are a scene of the meshed volumes below
+/// the world (see [`crate::visualisation::Scene::encode`]), whose glTF and
+/// HTML positions are multiplied by `gltf_scale`. Warnings of the FLUKA
+/// and MCNP conversions are dropped.
+pub fn registry_to_bytes(reg: &Registry, format: &str, gltf_scale: f64) -> Result<Vec<u8>> {
+    use crate::visualisation::{Scene, SceneOptions};
+    Ok(match format.to_ascii_lowercase().as_str() {
+        "gdml" => crate::gdml::write_string(reg)?.into_bytes(),
+        "inp" => crate::fluka::write_string(&crate::fluka::from_geant4(reg, &Default::default())?.model)?.into_bytes(),
+        "mcnp" => crate::mcnp::write_string(&crate::mcnp::from_geant4(reg, &Default::default())?.model)?.into_bytes(),
+        "step" | "stp" => crate::step::write_string(reg, MeshOptions::default())?.into_bytes(),
+        f if Scene::FORMATS.contains(&f) => Scene::from_registry(reg, reg.world_volume()?, &SceneOptions::default())?.encode(f, gltf_scale)?,
+        _ => return Err(crate::Error::Unsupported(format!("output format `{format}`"))),
+    })
 }
 
 /// Result of a format conversion: the converted model plus warnings

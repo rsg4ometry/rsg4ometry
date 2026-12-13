@@ -10,8 +10,9 @@ readme = "README.md"
 keywords = ["geant4", "gdml", "geometry", "fluka", "physics"]
 categories = ["science", "simulation", "parser-implementations", "command-line-utilities"]
 # the test data submodule (the data-driven tests skip without it) and
-# repository-only files (the web site, CI) stay out of the package
-exclude = ["testdata", "site", ".github", ".gitmodules"]
+# repository-only files (the web site, the WebAssembly bindings, CI) stay
+# out of the package
+exclude = ["testdata", "site", "wasm", ".github", ".gitmodules"]
 
 [dependencies]
 indexmap = "2.14.2"
@@ -21,3 +22,8 @@ miniz_oxide = "0.9.1"
 roxmltree = "0.21.2"
 ruzstd = "0.9.1"
 thiserror = "2.0.21"
+
+# the WebAssembly bindings (wasm/, built with wasm-pack); cargo commands at
+# the top level act on rsg4ometry alone unless given -p or --workspace
+[workspace]
+members = ["wasm"]

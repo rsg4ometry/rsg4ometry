@@ -288,26 +288,11 @@ pub fn load(path: &str, verbose: bool) -> Result<Registry> {
 
 /// Write the geometry (or a scene of it) by the extension of `out`.
 fn write_output(reg: &Registry, out: &str, gltf_scale: f64) -> Result<()> {
-    let p = Path::new(out);
-    let world = reg.world_volume()?.to_string();
-    let scene = || Scene::from_registry(reg, &world, &SceneOptions::default());
-    match extension(p).as_str() {
-        "gdml" => gdml::write_file(reg, p)?,
-        "inp" => {
-            let c = crate::fluka::from_geant4(reg, &Default::default())?;
-            crate::fluka::write_file(&c.model, p)?;
-        }
-        "mcnp" => {
-            let c = crate::mcnp::from_geant4(reg, &Default::default())?;
-            crate::mcnp::write_file(&c.model, p)?;
-        }
-        "step" | "stp" => crate::step::write_file(reg, p, MeshOptions::default())?,
-        "gl" | "gltf" => std::fs::write(p, scene()?.gltf(gltf_scale)).map_err(Error::from)?,
-        "glb" => std::fs::write(p, scene()?.glb(gltf_scale)).map_err(Error::from)?,
-        "html" | "htm" => std::fs::write(p, scene()?.html(gltf_scale)).map_err(Error::from)?,
-        "usd" | "usda" | "usdz" | "obj" | "ply" | "vtk" | "vtp" | "wrl" | "vrml" | "stl" => scene()?.write(p)?,
-        _ => return Err(CliError::UnknownFormat(out.into())),
+    let ext = extension(Path::new(out));
+    if !convert::OUTPUT_FORMATS.contains(&ext.as_str()) {
+        return Err(CliError::UnknownFormat(out.into()));
     }
+    std::fs::write(out, convert::registry_to_bytes(reg, &ext, gltf_scale)?).map_err(Error::from)?;
     Ok(())
 }
 

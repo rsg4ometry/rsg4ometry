@@ -42,6 +42,9 @@ cargo install rsg4ometry
 or download a prebuilt binary for Linux, macOS or Windows from the
 [releases](https://github.com/rsg4ometry/rsg4ometry/releases).
 
+For JavaScript, in web apps and Node.js: build the WebAssembly bindings in
+[`wasm/`](wasm/README.md) with `wasm-pack build wasm`.
+
 ## Features
 
 | pyg4ometry | rsg4ometry |
@@ -260,6 +263,9 @@ changes in each release.
 The web site is `site/`: `python3 site/build.py OUT TAG` builds it (after
 `cargo build --release`, with the test data). The Pages workflow publishes
 it from main after each release.
+
+The WebAssembly bindings are `wasm/`, a separate crate in the workspace
+that isn't published to crates.io: see [wasm/README.md](wasm/README.md).
 
 ## Not implemented (vs pyg4ometry)
 

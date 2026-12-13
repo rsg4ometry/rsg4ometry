@@ -794,17 +794,24 @@ pub fn write_meshes(path: impl AsRef<Path>, meshes: &[LabelledMesh]) -> Result<(
 /// Write labelled meshes to a file in `format`, whatever its extension.
 pub fn write_meshes_as(path: impl AsRef<Path>, format: MeshFormat, meshes: &[LabelledMesh]) -> Result<()> {
     let mut w = BufWriter::new(std::fs::File::create(path)?);
+    write_meshes_to(&mut w, format, meshes)?;
+    w.flush()?;
+    Ok(())
+}
+
+/// Write labelled meshes in `format` to any writer (e.g. a `Vec<u8>`).
+pub fn write_meshes_to<W: Write>(w: &mut W, format: MeshFormat, meshes: &[LabelledMesh]) -> Result<()> {
     match format {
         MeshFormat::Stl => {
             let mut all = Mesh::default();
             for m in meshes {
                 all.append(&m.mesh);
             }
-            all.write_stl_ascii(&mut w, "rsg4ometry")
+            all.write_stl_ascii(w, "rsg4ometry")
         }
-        MeshFormat::Obj => write_obj(&mut w, meshes),
-        MeshFormat::Ply => write_ply(&mut w, meshes),
-        MeshFormat::Vtk => write_vtk(&mut w, meshes),
+        MeshFormat::Obj => write_obj(w, meshes),
+        MeshFormat::Ply => write_ply(w, meshes),
+        MeshFormat::Vtk => write_vtk(w, meshes),
     }
 }
 

@@ -54,7 +54,20 @@ cargo package --locked
 - **`--locked`.** If you add or update a dependency, commit the updated
   `Cargo.lock`.
 - **The package must build on its own.** `cargo package` checks what
-  crates.io would receive, which has no test data and no `site/`.
+  crates.io would receive, which has no test data, no `site/` and no
+  `wasm/`.
+
+The WebAssembly bindings (`wasm/`) are tested in Node.js. You need
+[wasm-pack](https://github.com/wasm-bindgen/wasm-pack) and the
+`wasm32-unknown-unknown` target:
+
+```
+wasm-pack build wasm --release --target nodejs --out-dir pkg-node
+node --test wasm/tests/node.mjs
+```
+
+If you add a public function that a web app could use, consider exposing it
+in `wasm/src/lib.rs` too.
 
 ## Making changes
 
@@ -121,5 +134,5 @@ the page are made by the tool itself.
    already written the release, it keeps your notes; otherwise it creates
    one with notes generated from the commits. It then rebuilds the web site
    from `main`.
-5. Bump the version in `Cargo.toml` (and `Cargo.lock`) to the next patch
-   release, ready for the next change.
+5. Bump the version in `Cargo.toml` and `wasm/Cargo.toml` (and
+   `Cargo.lock`) to the next patch release, ready for the next change.

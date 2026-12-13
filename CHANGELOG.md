@@ -6,6 +6,22 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- WebAssembly bindings for JavaScript, in `wasm/`, built with wasm-pack.
+  A `Geometry` class reads GDML, FLUKA, MCNP, STL, STEP and ROOT from
+  strings or bytes. It can report stats, the volume tree, extents and
+  masses, check for overlaps, give per-volume triangle meshes for WebGL
+  viewers such as three.js, and export to every output format of the
+  command line. See [wasm/README.md](wasm/README.md).
+- In-memory input and output in the library:
+  - `convert::registry_from_bytes` and `convert::registry_to_bytes`, with
+    the format lists `convert::INPUT_FORMATS` and
+    `convert::OUTPUT_FORMATS`;
+  - `convert::stl_bytes_to_registry`;
+  - `visualisation::Scene::encode` and `Scene::FORMATS`;
+  - `mesh::write_meshes_to`.
+
 ## [0.1.2] - 2026-12-12
 
 ### Added

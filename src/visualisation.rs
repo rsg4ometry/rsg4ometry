@@ -313,32 +313,44 @@ impl Scene {
         self.meshes.iter().map(|m| LabelledMesh { name: m.name.clone(), material: m.material.clone(), mesh: m.mesh.clone() }).collect()
     }
 
-    /// Write the scene in the format given by the file extension: `.gltf`
-    /// / `.gl` (glTF, JSON with embedded buffer), `.glb`, `.obj`, `.wrl` /
-    /// `.vrml`, `.vtp`, `.vtk`, `.ply`, `.stl`, `.usd` / `.usda`, `.usdz`,
-    /// `.html`.
+    /// Write the scene in the format given by the file extension (see
+    /// [`Scene::FORMATS`]).
     pub fn write(&self, path: impl AsRef<Path>) -> Result<()> {
         let path = path.as_ref();
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-        match ext.as_str() {
-            "gltf" | "gl" => std::fs::write(path, self.gltf(1.0))?,
-            "glb" => std::fs::write(path, self.glb(1.0))?,
-            "wrl" | "vrml" => std::fs::write(path, self.vrml())?,
-            "vtp" => std::fs::write(path, self.vtp())?,
-            "usd" | "usda" => std::fs::write(path, self.usda())?,
-            "usdz" => std::fs::write(path, self.usdz())?,
-            "html" | "htm" => std::fs::write(path, self.html(1.0))?,
-            "obj" | "ply" | "vtk" => crate::mesh::write_meshes(path, &self.labelled())?,
-            "stl" => {
-                let mut all = Mesh::default();
-                for m in &self.meshes {
-                    all.append(&m.mesh);
-                }
-                all.write_stl_file(path, false)?;
-            }
-            _ => return Err(Error::Invalid(format!("unknown format: {}", path.display()))),
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        if !Self::FORMATS.contains(&ext.to_ascii_lowercase().as_str()) {
+            return Err(Error::Invalid(format!("unknown format: {}", path.display())));
         }
+        std::fs::write(path, self.encode(ext, 1.0)?)?;
         Ok(())
+    }
+
+    /// The formats [`Scene::encode`] and [`Scene::write`] know: `gltf` /
+    /// `gl` (glTF, JSON with embedded buffer), `glb`, `obj`, `wrl` /
+    /// `vrml`, `vtp`, `vtk`, `ply`, `stl` (ASCII, all meshes as one solid),
+    /// `usd` / `usda`, `usdz` and `html`.
+    pub const FORMATS: &'static [&'static str] =
+        &["gltf", "gl", "glb", "obj", "wrl", "vrml", "vtp", "vtk", "ply", "stl", "usd", "usda", "usdz", "html", "htm"];
+
+    /// The scene as the bytes of a file in `format`, one of
+    /// [`Scene::FORMATS`] (any case). `scale` multiplies the positions of
+    /// glTF and HTML output (pyg4ometry `gltfScale`).
+    pub fn encode(&self, format: &str, scale: f64) -> Result<Vec<u8>> {
+        Ok(match format.to_ascii_lowercase().as_str() {
+            "gltf" | "gl" => self.gltf(scale).into_bytes(),
+            "glb" => self.glb(scale),
+            "wrl" | "vrml" => self.vrml().into_bytes(),
+            "vtp" => self.vtp().into_bytes(),
+            "usd" | "usda" => self.usda().into_bytes(),
+            "usdz" => self.usdz(),
+            "html" | "htm" => self.html(scale).into_bytes(),
+            f @ ("obj" | "ply" | "vtk" | "stl") => {
+                let mut out = Vec::new();
+                crate::mesh::write_meshes_to(&mut out, crate::mesh::MeshFormat::from_name(f).unwrap(), &self.labelled())?;
+                out
+            }
+            _ => return Err(Error::Invalid(format!("unknown format: {format}"))),
+        })
     }
 
     // ---------------------------------------------------------------- glTF
